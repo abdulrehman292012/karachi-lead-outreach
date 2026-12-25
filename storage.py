@@ -38,6 +38,8 @@ def init_db(db_path: str = DB_PATH) -> None:
                 place_url TEXT,
                 channel TEXT,
                 contact TEXT,
+                normalized_phone TEXT DEFAULT '',
+                normalized_email TEXT DEFAULT '',
                 rating TEXT,
                 review_count TEXT,
                 reviews_summary TEXT,
@@ -53,12 +55,32 @@ def init_db(db_path: str = DB_PATH) -> None:
             )
             """
         )
-        # Safe migrations for existing leads.db created with v1 schema
+        # Safe migrations for existing leads.db created with older schema
+        _ensure_column(conn, "leads", "normalized_phone", "TEXT DEFAULT ''")
+        _ensure_column(conn, "leads", "normalized_email", "TEXT DEFAULT ''")
         _ensure_column(conn, "leads", "msg_part1", "TEXT DEFAULT ''")
         _ensure_column(conn, "leads", "msg_part2", "TEXT DEFAULT ''")
         _ensure_column(conn, "leads", "demo_concept", "TEXT DEFAULT ''")
         _ensure_column(conn, "leads", "follow_up_date", "TEXT DEFAULT ''")
         _ensure_column(conn, "leads", "replied", "INTEGER DEFAULT 0")
+
+        # Backfill normalized_phone / normalized_email for existing rows
+        existing = conn.execute(
+            "SELECT id, name, contact, normalized_name, normalized_phone, normalized_email FROM leads"
+        ).fetchall()
+        for r in existing:
+            n_name = normalize_name(r["name"])
+            n_phone = normalize_phone(r["contact"]) if r["contact"] and "@" not in r["contact"] else ""
+            n_email = normalize_email(r["contact"]) if r["contact"] and "@" in r["contact"] else ""
+            if (
+                r["normalized_name"] != n_name
+                or (r["normalized_phone"] or "") != n_phone
+                or (r["normalized_email"] or "") != n_email
+            ):
+                conn.execute(
+                    "UPDATE leads SET normalized_name = ?, normalized_phone = ?, normalized_email = ? WHERE id = ?",
+                    (n_name, n_phone, n_email, r["id"]),
+                )
 
         conn.execute(
             """
@@ -79,8 +101,19 @@ def init_db(db_path: str = DB_PATH) -> None:
         )
         _ensure_column(conn, "runs", "mode", "TEXT DEFAULT 'local'")
 
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_leads_norm_name ON leads(normalized_name)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_leads_contact ON leads(contact)")
+        # Strict UNIQUE partial indexes (anti-duplicate lock at SQLite level)
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_leads_norm_name "
+            "ON leads(normalized_name) WHERE normalized_name != ''"
+        )
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_leads_norm_phone "
+            "ON leads(normalized_phone) WHERE normalized_phone != ''"
+        )
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_leads_norm_email "
+            "ON leads(normalized_email) WHERE normalized_email != ''"
+        )
         conn.execute("CREATE INDEX IF NOT EXISTS idx_leads_followup ON leads(follow_up_date)")
         conn.commit()
 
@@ -89,24 +122,54 @@ def normalize_name(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "", (name or "").lower()).strip()
 
 
+def normalize_phone(raw: Optional[str]) -> str:
+    """
+    Removes '+', spaces, dashes, and any non-digit characters.
+    Converts leading '00' -> stripped, leading '0' -> '92...'.
+    """
+    if not raw or "@" in raw:
+        return ""
+    digits = re.sub(r"\D", "", raw)
+    if not digits:
+        return ""
+    if digits.startswith("00"):
+        digits = digits[2:]
+    elif digits.startswith("0"):
+        digits = "92" + digits[1:]
+    return digits
+
+
+def normalize_email(raw: Optional[str]) -> str:
+    if not raw or "@" not in raw:
+        return ""
+    return raw.strip().lower()
+
+
 def is_duplicate(
     name: str,
     contact: Optional[str] = None,
     place_url: Optional[str] = None,
     db_path: str = DB_PATH,
 ) -> bool:
-    norm = normalize_name(name)
+    norm_n = normalize_name(name)
+    norm_p = normalize_phone(contact)
+    norm_e = normalize_email(contact)
     with get_conn(db_path) as conn:
-        if norm:
+        if norm_n:
             row = conn.execute(
-                "SELECT 1 FROM leads WHERE normalized_name = ? LIMIT 1", (norm,)
+                "SELECT 1 FROM leads WHERE normalized_name = ? LIMIT 1", (norm_n,)
             ).fetchone()
             if row:
                 return True
-        if contact:
+        if norm_p:
             row = conn.execute(
-                "SELECT 1 FROM leads WHERE contact = ? AND contact != '' LIMIT 1",
-                (contact.strip(),),
+                "SELECT 1 FROM leads WHERE normalized_phone = ? LIMIT 1", (norm_p,)
+            ).fetchone()
+            if row:
+                return True
+        if norm_e:
+            row = conn.execute(
+                "SELECT 1 FROM leads WHERE normalized_email = ? LIMIT 1", (norm_e,)
             ).fetchone()
             if row:
                 return True
@@ -146,23 +209,29 @@ def log_lead(
         if status in ("sent", "fallback_emailed", "cloud_queued")
         else ""
     )
+    n_name = normalize_name(name)
+    n_phone = normalize_phone(contact)
+    n_email = normalize_email(contact)
     with get_conn(db_path) as conn:
         cur = conn.execute(
             """
-            INSERT INTO leads (
+            INSERT OR IGNORE INTO leads (
                 name, normalized_name, category, place_url, channel, contact,
+                normalized_phone, normalized_email,
                 rating, review_count, reviews_summary, generated_message,
                 msg_part1, msg_part2, demo_concept, follow_up_date, replied,
                 status, error, timestamp
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
             """,
             (
                 name.strip(),
-                normalize_name(name),
+                n_name,
                 category.strip(),
                 place_url.strip(),
                 channel.strip(),
                 (contact or "").strip(),
+                n_phone,
+                n_email,
                 str(rating or ""),
                 str(review_count or ""),
                 reviews_summary.strip(),
@@ -177,7 +246,7 @@ def log_lead(
             ),
         )
         conn.commit()
-        return int(cur.lastrowid)
+        return int(cur.lastrowid or 0)
 
 
 def get_pending_follow_ups(today_str: Optional[str] = None, db_path: str = DB_PATH) -> List[Dict[str, Any]]:
