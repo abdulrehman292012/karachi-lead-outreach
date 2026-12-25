@@ -1,0 +1,251 @@
+"""
+Gmail SMTP sender (outreach + rich Daily 1-Tap WhatsApp Dispatch Digest + Mini-Demo Concepts
++ Pending Follow-Ups Today) and IMAP reply monitor.
+"""
+from __future__ import annotations
+
+import email
+import html
+import imaplib
+import os
+import smtplib
+import ssl
+import urllib.parse
+from datetime import datetime, timedelta
+from email.header import decode_header
+from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
+from typing import Any, Dict, List, Tuple
+
+SMTP_HOST = "smtp.gmail.com"
+SMTP_PORT = 465
+IMAP_HOST = "imap.gmail.com"
+IMAP_PORT = 993
+
+
+def _get_creds() -> Tuple[str, str]:
+    addr = os.getenv("GMAIL_ADDRESS", "").strip()
+    pwd = os.getenv("GMAIL_APP_PASSWORD", "").replace(" ", "").strip()
+    return addr, pwd
+
+
+def is_email_configured() -> bool:
+    addr, pwd = _get_creds()
+    return bool(addr and pwd and "your_email" not in addr and "xxxx" not in pwd)
+
+
+def _send_mime(to_addr: str, msg: MIMEMultipart) -> Tuple[bool, str]:
+    addr, pwd = _get_creds()
+    if not is_email_configured():
+        return False, "Gmail credentials not configured in .env / Secrets"
+    msg["From"] = addr
+    msg["To"] = to_addr
+    try:
+        ctx = ssl.create_default_context()
+        with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, context=ctx, timeout=20) as server:
+            server.login(addr, pwd)
+            server.sendmail(addr, [to_addr], msg.as_string())
+        return True, f"Sent email to {to_addr}"
+    except Exception as exc:
+        return False, f"Gmail SMTP error: {exc}"
+
+
+def send_outreach_email(to_email: str, subject: str, body_text: str, dry_run: bool = False) -> Tuple[bool, str]:
+    if dry_run:
+        return True, f"DRY_RUN: Would email {to_email} ({subject})"
+    msg = MIMEMultipart("alternative")
+    msg["Subject"] = subject
+    msg.attach(MIMEText(body_text, "plain", "utf-8"))
+    return _send_mime(to_email, msg)
+
+
+def send_status_email(subject: str, text_body: str, html_body: str = "") -> Tuple[bool, str]:
+    addr, _ = _get_creds()
+    if not addr:
+        return False, "GMAIL_ADDRESS not set"
+    msg = MIMEMultipart("alternative")
+    msg["Subject"] = subject
+    msg.attach(MIMEText(text_body, "plain", "utf-8"))
+    if html_body:
+        msg.attach(MIMEText(html_body, "html", "utf-8"))
+    return _send_mime(addr, msg)
+
+
+def _wa_url(phone: str, text: str) -> str:
+    return f"https://wa.me/{phone}?text={urllib.parse.quote(text, safe='')}"
+
+
+def send_daily_digest_email(
+    *,
+    mode: str,
+    dry_run: bool,
+    summary_text: str,
+    leads_detail: List[Dict[str, Any]],
+    pending_follow_ups: List[Dict[str, Any]],
+    follow_up_msg_fn,
+) -> Tuple[bool, str]:
+    """
+    Sends a clean HTML + plain text Daily Dispatch Digest containing:
+      - Run summary (mode, counts)
+      - 1-Tap WhatsApp buttons (Msg 1 + Msg 2) for WhatsApp leads
+      - Auto Mini-Demo Concept (3-line website idea) for each lead
+      - Pending Follow-Ups Today (+3 days) with 1-tap bump links
+    """
+    text_lines = [
+        f"Karachi Lead Bot Daily Digest — {datetime.now().strftime('%Y-%m-%d %H:%M')}",
+        f"Mode: {mode.upper()} {'(DRY RUN)' if dry_run else '(LIVE)'}",
+        summary_text,
+        "",
+    ]
+
+    html_cards = []
+    for i, item in enumerate(leads_detail, 1):
+        name = item.get("name", "Unknown")
+        cat = item.get("category", "")
+        status = item.get("status", "")
+        channel = item.get("channel", "")
+        contact = item.get("contact", "")
+        m1 = item.get("msg_part1", "")
+        m2 = item.get("msg_part2", "")
+        demo = item.get("demo_concept", "")
+
+        text_lines.append(f"{i}. {name} ({cat}) — [{channel}/{status}] {contact}")
+        if demo:
+            text_lines.append(f"   Demo Idea: {demo.replace(chr(10), ' | ')}")
+        if channel == "whatsapp" and contact.isdigit():
+            text_lines.append(f"   Tap Msg 1: {_wa_url(contact, m1)}")
+            text_lines.append(f"   Tap Msg 2: {_wa_url(contact, m2)}")
+        text_lines.append("")
+
+        badge_color = "#25D366" if status in ("sent", "cloud_queued", "fallback_emailed") else "#555"
+        buttons_html = ""
+        if channel == "whatsapp" and contact.isdigit() and status in ("cloud_queued", "fallback_emailed", "dry_run"):
+            u1 = _wa_url(contact, m1)
+            u2 = _wa_url(contact, m2)
+            buttons_html = (
+                f"<div style='margin-top:10px;'>"
+                f"<a href='{u1}' style='display:inline-block;background:#25D366;color:#fff;padding:8px 12px;"
+                f"border-radius:6px;text-decoration:none;font-weight:bold;margin-right:8px;'>1️⃣ Send Msg 1</a>"
+                f"<a href='{u2}' style='display:inline-block;background:#128C7E;color:#fff;padding:8px 12px;"
+                f"border-radius:6px;text-decoration:none;font-weight:bold;'>2️⃣ Send Msg 2</a>"
+                f"</div>"
+            )
+
+        demo_html = ""
+        if demo:
+            safe_demo = html.escape(demo).replace("\n", "<br>")
+            demo_html = (
+                f"<div style='margin-top:10px;padding:10px;background:#f4f8fb;border-left:3px solid #2b6cb0;"
+                f"font-size:13px;color:#1a365d;'><strong>💡 Auto Mini-Demo Concept:</strong><br>{safe_demo}</div>"
+            )
+
+        msg_preview = ""
+        if m1 or m2:
+            msg_preview = (
+                f"<div style='margin-top:8px;font-size:13px;color:#333;'>"
+                f"<strong>Msg 1:</strong> {html.escape(m1)}<br>"
+                f"<strong>Msg 2:</strong> {html.escape(m2)}</div>"
+            )
+
+        html_cards.append(
+            f"<div style='margin-bottom:16px;padding:14px;border:1px solid #e2e8f0;border-radius:10px;'>"
+            f"<div style='font-size:15px;'><strong>{i}. {html.escape(name)}</strong> "
+            f"<span style='color:#666;'>({html.escape(cat)})</span> "
+            f"<span style='background:{badge_color};color:#fff;padding:2px 8px;border-radius:12px;"
+            f"font-size:11px;margin-left:6px;'>{html.escape(channel)} · {html.escape(status)}</span></div>"
+            f"<div style='font-size:12px;color:#555;margin-top:2px;'>Contact: {html.escape(contact)}</div>"
+            f"{msg_preview}{buttons_html}{demo_html}</div>"
+        )
+
+    followup_html = ""
+    if pending_follow_ups:
+        text_lines.append("=== PENDING FOLLOW-UPS TODAY (+3 Days) ===")
+        fu_items = []
+        for fu in pending_follow_ups:
+            fu_name = fu.get("name", "")
+            fu_cat = fu.get("category", "")
+            fu_contact = fu.get("contact", "")
+            fu_ch = fu.get("channel", "")
+            bump = follow_up_msg_fn(fu_name, fu_cat)
+            text_lines.append(f"- {fu_name} ({fu_contact})")
+            link_btn = ""
+            if fu_ch == "whatsapp" and fu_contact.isdigit():
+                fu_url = _wa_url(fu_contact, bump)
+                text_lines.append(f"  Bump Link: {fu_url}")
+                link_btn = (
+                    f" <a href='{fu_url}' style='background:#ed8936;color:#fff;padding:4px 10px;"
+                    f"border-radius:5px;text-decoration:none;font-size:12px;'>Send Polite Bump</a>"
+                )
+            fu_items.append(
+                f"<li style='margin-bottom:8px;'><strong>{html.escape(fu_name)}</strong> "
+                f"({html.escape(fu_cat)}) — {html.escape(fu_contact)}{link_btn}</li>"
+            )
+        followup_html = (
+            f"<div style='margin-top:20px;padding:14px;background:#fffaf0;border:1px solid #fbd38d;border-radius:10px;'>"
+            f"<h3 style='margin:0 0 8px 0;color:#9c4221;'>⏰ Pending Follow-Ups Today (+3 Days)</h3>"
+            f"<ul style='margin:0;padding-left:18px;font-size:13px;'>{''.join(fu_items)}</ul></div>"
+        )
+
+    html_body = (
+        f"<div style='font-family:Arial,sans-serif;max-width:640px;margin:auto;color:#222;'>"
+        f"<h2 style='margin-bottom:4px;'>🚀 Karachi Lead Bot — Daily Dispatch Digest</h2>"
+        f"<p style='margin-top:0;color:#555;font-size:13px;'>"
+        f"Mode: <strong>{html.escape(mode.upper())}</strong> {'(DRY RUN)' if dry_run else ''} | "
+        f"{html.escape(summary_text)}</p>"
+        f"{''.join(html_cards) if html_cards else '<p>No new leads processed in this run.</p>'}"
+        f"{followup_html}</div>"
+    )
+
+    subject = f"[Lead Bot] {len(leads_detail)} Lead(s) Ready — {mode.upper()} Digest"
+    if dry_run:
+        subject = f"[DRY RUN] {subject}"
+    return send_status_email(subject=subject, text_body="\n".join(text_lines), html_body=html_body)
+
+
+def _decode_str(value: str) -> str:
+    if not value:
+        return ""
+    parts = decode_header(value)
+    decoded = []
+    for text, enc in parts:
+        if isinstance(text, bytes):
+            decoded.append(text.decode(enc or "utf-8", errors="replace"))
+        else:
+            decoded.append(text)
+    return "".join(decoded)
+
+
+def check_gmail_replies(contacted_emails: List[str], since_hours: int = 24) -> List[Dict[str, str]]:
+    addr, pwd = _get_creds()
+    if not is_email_configured() or not contacted_emails:
+        return []
+    targets = {e.lower().strip() for e in contacted_emails if e and "@" in e}
+    if not targets:
+        return []
+
+    replies = []
+    try:
+        since_date = (datetime.now() - timedelta(hours=since_hours)).strftime("%d-%b-%Y")
+        mail = imaplib.IMAP4_SSL(IMAP_HOST, IMAP_PORT)
+        mail.login(addr, pwd)
+        mail.select("INBOX")
+        _, data = mail.search(None, f'(SINCE "{since_date}")')
+        ids = data[0].split()[-50:]
+        for msg_id in ids:
+            _, msg_data = mail.fetch(msg_id, "(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])")
+            raw = msg_data[0][1] if msg_data and msg_data[0] else b""
+            hdr = email.message_from_bytes(raw)
+            sender = _decode_str(hdr.get("From", ""))
+            sender_low = sender.lower()
+            if any(t in sender_low for t in targets):
+                replies.append(
+                    {
+                        "from": sender,
+                        "subject": _decode_str(hdr.get("Subject", "")),
+                        "date": hdr.get("Date", ""),
+                    }
+                )
+        mail.logout()
+    except Exception as exc:
+        print(f"[IMAP Warning] Reply check failed: {exc}")
+    return replies

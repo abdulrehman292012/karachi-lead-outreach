@@ -1,0 +1,78 @@
+name: Karachi Daily Lead Outreach (24/7 Cloud Mode)
+
+on:
+  schedule:
+    # Slot 1: 11:35 AM PKT (06:35 AM UTC) — inside 11:30 AM - 2:00 PM PKT
+    - cron: '35 6 * * *'
+    # Slot 2: 05:05 PM PKT (12:05 PM UTC) — inside 5:00 PM - 8:30 PM PKT
+    - cron: '5 12 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Run in DRY RUN mode (no real emails sent)?'
+        required: false
+        default: 'false'
+        type: choice
+        options:
+          - 'false'
+          - 'true'
+      force_hours:
+        description: 'Ignore PKT working hours guard?'
+        required: false
+        default: 'false'
+        type: choice
+        options:
+          - 'false'
+          - 'true'
+
+permissions:
+  contents: write
+
+jobs:
+  outreach:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+
+      - name: Install Playwright Chromium
+        run: python -m playwright install --with-deps chromium
+
+      - name: Run Karachi Lead Outreach (Cloud Mode)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GMAIL_ADDRESS: ${{ secrets.GMAIL_ADDRESS }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          MY_NAME: ${{ secrets.MY_NAME || 'Abdul Rehman' }}
+          MY_PORTFOLIO_URL: ${{ secrets.MY_PORTFOLIO_URL || '' }}
+          OUTREACH_MODE: cloud
+        run: |
+          FLAGS="--mode cloud"
+          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
+            FLAGS="$FLAGS --dry-run"
+          fi
+          if [ "${{ github.event.inputs.force_hours }}" = "true" ]; then
+            FLAGS="$FLAGS --force"
+          fi
+          python main.py $FLAGS
+
+      - name: Auto-commit updated leads.db (Prevent Duplicates)
+        run: |
+          git config user.name "Karachi Lead Bot"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          if [ -f leads.db ]; then
+            git add leads.db
+            git diff --cached --quiet || git commit -m "chore: update leads.db [skip ci]"
+            git push
+          fi

@@ -1,0 +1,9 @@
+# Never commit secrets!
+.env
+
+# Python cache / logs
+__pycache__/
+*.py[cod]
+*.log
+
+# NOTE: leads.db is intentionally TRACKED so GitHub Actions remembers contacted leads!
