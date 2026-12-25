@@ -68,6 +68,7 @@ jobs:
           python main.py $FLAGS
 
       - name: Auto-commit updated leads.db (Prevent Duplicates)
+        if: always()
         run: |
           git config user.name "Karachi Lead Bot"
           git config user.email "github-actions[bot]@users.noreply.github.com"
