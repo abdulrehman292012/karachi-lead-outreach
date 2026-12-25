@@ -228,6 +228,13 @@ def main() -> int:
             raw_phone = lead.get("phone", "")
             wa_phone = adb_whatsapp.normalize_pk_phone(raw_phone)
             b_email = lead.get("email", "")
+
+            # Strict pre-AI & pre-send anti-duplicate lock
+            if storage.is_duplicate(bname, wa_phone or raw_phone or b_email, lead.get("place_url", "")):
+                counts["skipped"] += 1
+                print(f"[Anti-Duplicate] Skipping already-contacted business: {bname}")
+                continue
+
             reviews = lead.get("reviews", [])
             reviews_summary = ai_writer.summarize_reviews(reviews)
 
