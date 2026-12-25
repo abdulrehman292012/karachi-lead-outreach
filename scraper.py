@@ -10,13 +10,14 @@ from typing import Callable, Dict, List, Optional
 
 EMAIL_REGEX = re.compile(r"[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}")
 
-# Default 5 daily Karachi categories
+# Default 6 daily Karachi categories
 DEFAULT_CATEGORIES = [
     {"category": "Dental Clinic", "query": "Dental Clinic in Karachi"},
     {"category": "Gym / Fitness Center", "query": "Gym Fitness Center in Karachi"},
     {"category": "Cafe / Restaurant", "query": "Cafe Restaurant in Karachi"},
     {"category": "Beauty Salon / Spa", "query": "Beauty Salon Spa in Karachi"},
     {"category": "Real Estate Agency", "query": "Real Estate Agency in Karachi"},
+    {"category": "Private School / Academy", "query": "Private School Academy in Karachi"},
 ]
 
 
