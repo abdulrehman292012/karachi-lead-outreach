@@ -1,9 +1,7 @@
 """
 AI message personalization using the official google-genai SDK (gemini-3.5-flash-lite).
-Generates:
-  1. msg_part1 — Friendly Assalam-o-Alaikum + Abdul Rehman intro + specific review compliment
-  2. msg_part2 — Soft missing-website note + free demo/sample offer + low-pressure question
-  3. demo_concept — Short 3-line Suggested Website Idea (color theme + 3 main sections)
+Generates minimal, respectful, natural Pakistani Roman Urdu/English (Hinglish) outreach
+as Abdul Rehman (web developer from Karachi) for ALL Pakistani cities & business types.
 """
 from __future__ import annotations
 
@@ -34,51 +32,100 @@ def _strip_banned_phrases(text: str) -> str:
     return cleaned.strip()
 
 
+def _detect_template_group(category: str) -> str:
+    cat = (category or "").lower()
+    if any(k in cat for k in ("school", "academy", "coaching", "college", "tuition")):
+        return "school"
+    if any(k in cat for k in ("dental", "medical", "clinic", "lab", "hospital", "doctor")):
+        return "clinic"
+    if any(k in cat for k in ("gym", "fitness", "sports", "crossfit")):
+        return "gym"
+    if any(k in cat for k in ("cafe", "restaurant", "bakery", "catering", "food", "pizza")):
+        return "food"
+    if any(k in cat for k in ("salon", "spa", "barber", "boutique", "beauty", "parlor")):
+        return "salon"
+    return "general"
+
+
+def _get_group_guidance(group: str) -> Dict[str, str]:
+    templates = {
+        "school": {
+            "tone": "Respectful, formal-friendly, parent/admission-focused",
+            "review_focus": "teachers, discipline, environment, or academics",
+            "pitch_angle": "parents searching Google for admissions, fees, and timings + soft offer for a free demo homepage",
+            "blueprint": "4 Main Sections: 1) Admissions banner, 2) Principal's note / About, 3) Facilities, 4) WhatsApp Inquiry form",
+            "theme": "Trustworthy navy blue, clean white, and warm gold accents",
+        },
+        "clinic": {
+            "tone": "Polite, patient/appointment-focused",
+            "review_focus": "doctor behavior, cleanliness, or service",
+            "pitch_angle": "easy clinic timings and direct appointment booking + soft offer for a free sample",
+            "blueprint": "3 Main Sections: 1) Hero with Appointment button, 2) Treatments & Doctor profile, 3) Timings, Reviews & Location map",
+            "theme": "Clean medical teal/mint and white",
+        },
+        "gym": {
+            "tone": "Friendly, energetic, motivating",
+            "review_focus": "trainers, equipment, or workout vibe",
+            "pitch_angle": "online membership plans and class timings + soft offer for a free demo design",
+            "blueprint": "3 Main Sections: 1) Hero with Free Trial CTA, 2) Membership Plans & Timings, 3) Trainers, Equipment & Reviews",
+            "theme": "Bold dark charcoal with electric lime/orange accent",
+        },
+        "food": {
+            "tone": "Warm, casual, appetizing",
+            "review_focus": "a specific dish, taste, or ambiance",
+            "pitch_angle": "online menu and direct WhatsApp orders + soft offer for a free demo menu page",
+            "blueprint": "3 Main Sections: 1) Hero with Order on WhatsApp, 2) Featured Menu & Photos, 3) Reviews, Timings & Location",
+            "theme": "Warm cream, rich espresso/burgundy, and crisp white",
+        },
+        "salon": {
+            "tone": "Friendly, polite, service-focused",
+            "review_focus": "specific service, staff behavior, or styling results",
+            "pitch_angle": "online service list, rates, and WhatsApp booking + soft offer for a free demo layout",
+            "blueprint": "3 Main Sections: 1) Hero with Book on WhatsApp, 2) Services & Rate List, 3) Gallery, Reviews & Timings",
+            "theme": "Soft blush/beige, charcoal text, and rose-gold accents",
+        },
+        "general": {
+            "tone": "Professional, polite, trust-focused",
+            "review_focus": "specific service quality, staff honesty, or customer experience",
+            "pitch_angle": "online listings/catalog that builds client trust + soft offer for a free demo",
+            "blueprint": "3 Main Sections: 1) Hero with Direct WhatsApp Contact, 2) Products/Services Catalog, 3) Client Reviews & Location",
+            "theme": "Clean modern slate blue, white, and subtle accent",
+        },
+    }
+    return templates[group]
+
+
 def _fallback_package(
     business_name: str,
     category: str,
+    city: str,
     rating: str,
     reviews: List[str],
     my_name: str,
     portfolio_url: str,
 ) -> Dict[str, str]:
     name = my_name or "Abdul Rehman"
+    group = _detect_template_group(category)
+    guide = _get_group_guidance(group)
     rating_bit = f" ({rating} rating)" if rating else ""
     snippet = ""
     if reviews:
         first_rev = reviews[0].replace("\n", " ").strip()
-        snippet = f' — khaas tor par ek review mein "{first_rev[:70]}" padh kar acha laga'
-    is_school = any(k in category.lower() for k in ("school", "academy", "college", "tuition"))
-    if is_school:
-        msg1 = (
-            f"Assalam-o-Alaikum! Main {name} hoon, Karachi se ek web developer. "
-            f"Google Maps par {business_name} ke parent reviews parh raha tha{rating_bit} — teachers aur discipline ke baare mein kaafi achi feedback hai{snippet}."
-        )
-        portfolio_bit = f" (kaam yahan dekh sakte hain: {portfolio_url})" if portfolio_url else ""
-        msg2 = (
-            f"Aaj kal parents Google par admissions, timings, aur fee details sabse pehle search karte hain, aur Maine notice kiya ke aapki website listed nahi hai. "
-            f"Agar munasib lage to main {business_name} ke liye ek chhota sa free demo homepage idea share kar doon{portfolio_bit} — bhejoon?"
-        )
-        demo = (
-            "Color Theme: Trustworthy navy blue, clean white, and warm gold accents.\n"
-            "4 Main Sections: 1) Admissions Open banner, 2) Principal's Note / About, 3) Facilities & Academics, 4) WhatsApp Inquiry Form.\n"
-            "Quick Hook / CTA: Quick Admission & Fee Inquiry on WhatsApp."
-        )
-        return {"msg_part1": msg1, "msg_part2": msg2, "demo_concept": demo}
+        snippet = f' — khaas tor par "{first_rev[:70]}" padh kar acha laga'
+    portfolio_bit = f" ({portfolio_url})" if portfolio_url else ""
 
     msg1 = (
         f"Assalam-o-Alaikum! Main {name} hoon, Karachi se web developer. "
-        f"Abhi Google Maps par {business_name} dekha{rating_bit}, log aapki service ki kaafi tareef kar rahe hain{snippet}."
+        f"Google Maps par {business_name} ({city}) dekha{rating_bit}, log kaafi tareef kar rahe hain{snippet}."
     )
-    portfolio_bit = f" (kaam yahan dekh sakte hain: {portfolio_url})" if portfolio_url else ""
     msg2 = (
-        f"Ek chhoti si baat notice ki ke Google Maps par aapki website linked nahi hai. "
-        f"Agar aap chahein to main {business_name} ke liye ek quick free sample design idea bhej doon{portfolio_bit} — kaisa lagega?"
+        f"Ek chhoti si baat notice ki ke Google par aapki website linked nahi hai ({guide['pitch_angle'].split('+')[0].strip()}). "
+        f"Agar aap chahein to main ek free quick demo bana kar share karoon{portfolio_bit}?"
     )
     demo = (
-        f"Theme: Clean modern white & accent tone suited for a {category}.\n"
-        f"Sections: 1) Hero banner with WhatsApp booking button, 2) Top services/menu showcase, 3) Google reviews & Karachi location map.\n"
-        f"Goal: Mobile-fast layout so walk-in & Google Maps visitors message directly on WhatsApp."
+        f"Color Theme: {guide['theme']}\n"
+        f"{guide['blueprint']}\n"
+        f"Quick Hook / CTA: Direct WhatsApp inquiry button for {city} clients"
     )
     return {"msg_part1": msg1, "msg_part2": msg2, "demo_concept": demo}
 
@@ -87,6 +134,7 @@ def generate_lead_package(
     *,
     business_name: str,
     category: str,
+    city: str = "Pakistan",
     rating: str = "",
     review_count: str = "",
     reviews: Optional[List[str]] = None,
@@ -100,8 +148,10 @@ def generate_lead_package(
     portfolio_url = os.getenv("MY_PORTFOLIO_URL", "").strip()
 
     if not api_key or api_key == "your_gemini_api_key_here":
-        return _fallback_package(business_name, category, rating, reviews, my_name, portfolio_url)
+        return _fallback_package(business_name, category, city, rating, reviews, my_name, portfolio_url)
 
+    group = _detect_template_group(category)
+    guide = _get_group_guidance(group)
     reviews_block = "\n".join(f"- {r}" for r in reviews) if reviews else "- (Positive Google reviews)"
     portfolio_info = (
         f"If natural, you may mention my portfolio link briefly: {portfolio_url}"
@@ -109,48 +159,41 @@ def generate_lead_package(
         else "Do not invent any URLs or portfolio links."
     )
 
-    is_school = any(k in category.lower() for k in ("school", "academy", "college", "tuition"))
-    if is_school:
-        category_specific_rules = f"""
-SPECIAL SCHOOL / ACADEMY RULES:
-- Keep the tone slightly more respectful and formal-friendly (still warm, natural Pakistani Roman Urdu/English — zero robotic words).
-- Address them respectfully (e.g., "Assalam-o-Alaikum" and polite phrasing like "munasib lage to", "agar aap chahein to").
-- Reference ONE real detail from parent reviews above (teachers, discipline, environment, or academics).
-- In Part 2, softly highlight that parents search Google for admissions, timings, and fee details, and offer a quick free demo homepage.
-- For Part 3 (Website Blueprint), include these EXACT 4 sections:
-  1) Admissions banner, 2) Principal's note / About, 3) Facilities, 4) WhatsApp Inquiry form.
-"""
-    else:
-        category_specific_rules = ""
-
-    prompt = f"""You are {my_name}, a real freelance web developer from Karachi, Pakistan, texting a local business owner on WhatsApp.
+    prompt = f"""You are {my_name}, a real freelance web developer from Karachi, Pakistan, texting a local business owner in {city} on WhatsApp.
 
 Business Details:
 - Name: {business_name}
 - Category: {category}
+- City: {city}, Pakistan
 - Google Rating: {rating or "N/A"} ({review_count or "some"} reviews)
 - Top Google Reviews:
 {reviews_block}
 
+TAILORED TEMPLATE STYLE ({group.upper()}):
+- Tone: {guide['tone']}
+- Specific review detail to mention: {guide['review_focus']}
+- Soft pitch angle for Message 2: {guide['pitch_angle']}
+- Blueprint for Part 3: {guide['blueprint']} (Theme: {guide['theme']})
+
 Generate EXACTLY 3 parts separated by the exact marker `|||`:
 
-Part 1 — WhatsApp Message 1 (2 sentences max):
-- Warm greeting ("Assalam-o-Alaikum" or "Salam") + introduce yourself naturally as "{my_name}", a web developer from Karachi.
-- Mention ONE specific REAL detail from the reviews above (dish, doctor, trainer, service, staff behavior, or ambiance). Do not fabricate facts.
-- Natural casual Pakistani Roman Urdu/English (Hinglish). No robotic buzzwords.
+Part 1 — WhatsApp Message 1 (SHORT, 2 sentences max):
+- Friendly "Assalam-o-Alaikum" + introduce yourself naturally as "{my_name}, a web developer from Karachi".
+- Mention ONE specific REAL detail from the reviews above (never invent facts).
+- Minimal, respectful, natural Pakistani Roman Urdu/English (Hinglish).
 
-Part 2 — WhatsApp Message 2 (2 sentences max):
+Part 2 — WhatsApp Message 2 (SHORT, 2 sentences max):
 - Politely note their Google Maps profile has no website link.
-- Soft low-pressure offer to share a quick free sample/demo design.
-- End with an easy question (e.g., "bhejoon?", "kaisa lagega?", "share karoon?"). Never include prices, packages, or hard sell. {portfolio_info}
+- Apply the soft pitch angle above + low-pressure free demo/sample offer ending with an easy question (e.g., "share karoon?", "bhejoon?", "kaisa lagega?").
+- No prices, no packages, no hard sell. {portfolio_info}
 
-Part 3 — Auto Mini-Demo Concept (EXACTLY 3 short lines in clean English, for Abdul Rehman's internal build guide if client replies):
-- Line 1: Color Theme: ...
-- Line 2: 3 Main Sections: ...
+Part 3 — Auto Mini-Demo Concept (EXACTLY 3 short lines in clean English):
+- Line 1: Color Theme: {guide['theme']}
+- Line 2: {guide['blueprint']}
 - Line 3: Quick Hook / CTA: ...
-{category_specific_rules}
-STRICTLY BAN these AI words in ALL parts: "elevate", "seamless", "digital presence", "I hope this email finds you well", "I hope this message finds you well", "revolutionize", "online presence", "transform your business".
-Do NOT use quotes around the messages, markdown bold, hashtags, or more than 1 subtle emoji total.
+
+STRICTLY BAN these AI words in ALL parts: "elevate", "seamless", "digital presence", "I hope this message finds you well", "I hope this email finds you well", "revolutionize", "online presence", "transform your business".
+Do NOT use quotes around messages, markdown bold, hashtags, or more than 1 subtle emoji total.
 
 Output format ONLY:
 <Message 1> ||| <Message 2> ||| <3-line Demo Concept>
@@ -176,12 +219,12 @@ Output format ONLY:
             m1 = _strip_banned_phrases(parts[0])
             m2 = _strip_banned_phrases(parts[1])
             if m1 and m2:
-                fallback = _fallback_package(business_name, category, rating, reviews, my_name, portfolio_url)
-                return {"msg_part1": m1, "msg_part2": m2, "demo_concept": fallback["demo_concept"]}
+                fb = _fallback_package(business_name, category, city, rating, reviews, my_name, portfolio_url)
+                return {"msg_part1": m1, "msg_part2": m2, "demo_concept": fb["demo_concept"]}
     except Exception as exc:
         print(f"[AI Warning] Gemini failed for {business_name}: {exc}. Using safe template.")
 
-    return _fallback_package(business_name, category, rating, reviews, my_name, portfolio_url)
+    return _fallback_package(business_name, category, city, rating, reviews, my_name, portfolio_url)
 
 
 def build_follow_up_message(business_name: str, category: str) -> str:
