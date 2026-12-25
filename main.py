@@ -28,6 +28,9 @@ import storage
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 load_dotenv(os.path.join(BASE_DIR, ".env"))
 
+# Configurable daily lead target across Pakistan (safe default: 6; can bump to 10 later)
+DAILY_LEAD_LIMIT = 6
+
 
 def check_business_hours() -> Tuple[bool, str]:
     """
@@ -94,7 +97,7 @@ def main() -> int:
     parser.add_argument("--dry-run", action="store_true", help="Do not send real WhatsApp/Emails")
     parser.add_argument("--force", action="store_true", help="Ignore Karachi business hours guard")
     parser.add_argument("--no-delay", action="store_true", help="Skip 2-5 min delay between leads")
-    parser.add_argument("--limit", type=int, default=6, help="Number of niches to process (1-6)")
+    parser.add_argument("--limit", type=int, default=DAILY_LEAD_LIMIT, help="Number of daily leads to find (default: 6)")
     parser.add_argument("--pair", nargs=2, metavar=("IP:PORT", "CODE"), help="Pair Android Wireless Debugging")
     parser.add_argument("--connect", metavar="IP:PORT", help="Connect Android Wireless Debugging")
     parser.add_argument("--test-adb", action="store_true", help="Test USB/Wireless ADB connection")
@@ -178,7 +181,7 @@ def main() -> int:
             )
         return 0
 
-    categories = scraper.DEFAULT_CATEGORIES[: max(1, min(args.limit, len(scraper.DEFAULT_CATEGORIES)))]
+    categories = scraper.build_daily_targets(limit=max(1, min(args.limit, 15)))
     min_delay = int(os.getenv("MIN_DELAY_SEC", "120"))
     max_delay = int(os.getenv("MAX_DELAY_SEC", "300"))
 
@@ -194,26 +197,28 @@ def main() -> int:
     }
 
     _notify_both(
-        f"Lead Bot Started ({mode.upper()})",
-        f"Finding {len(categories)} Karachi businesses without websites ({'DRY RUN' if dry_run else 'LIVE'}).",
+        f"Pakistan Lead Bot Started ({mode.upper()})",
+        f"Finding {len(categories)} businesses across Pakistan without websites ({'DRY RUN' if dry_run else 'LIVE'}).",
         adb_serial if adb_ok else None,
     )
 
     for idx, item in enumerate(categories, start=1):
         category = item["category"]
+        city = item.get("city", "Pakistan")
         query = item["query"]
-        print(f"\n=== [{idx}/{len(categories)}] {category} ===")
+        print(f"\n=== [{idx}/{len(categories)}] {category} ({city}) ===")
         try:
             lead = scraper.find_lead_for_category(
                 query=query,
                 category=category,
+                city=city,
                 is_duplicate_fn=storage.is_duplicate,
             )
             if not lead:
                 counts["skipped"] += 1
                 _notify_both(
                     f"Lead {idx}/{len(categories)} Skipped",
-                    f"No new no-website lead found for {category}.",
+                    f"No new no-website lead found for {category} in {city}.",
                     adb_serial if adb_ok else None,
                 )
                 continue
@@ -229,6 +234,7 @@ def main() -> int:
             pkg = ai_writer.generate_lead_package(
                 business_name=bname,
                 category=category,
+                city=city,
                 rating=lead.get("rating", ""),
                 review_count=lead.get("review_count", ""),
                 reviews=reviews,
