@@ -48,6 +48,24 @@ def _fallback_package(
     if reviews:
         first_rev = reviews[0].replace("\n", " ").strip()
         snippet = f' — khaas tor par ek review mein "{first_rev[:70]}" padh kar acha laga'
+    is_school = any(k in category.lower() for k in ("school", "academy", "college", "tuition"))
+    if is_school:
+        msg1 = (
+            f"Assalam-o-Alaikum! Main {name} hoon, Karachi se ek web developer. "
+            f"Google Maps par {business_name} ke parent reviews parh raha tha{rating_bit} — teachers aur discipline ke baare mein kaafi achi feedback hai{snippet}."
+        )
+        portfolio_bit = f" (kaam yahan dekh sakte hain: {portfolio_url})" if portfolio_url else ""
+        msg2 = (
+            f"Aaj kal parents Google par admissions, timings, aur fee details sabse pehle search karte hain, aur Maine notice kiya ke aapki website listed nahi hai. "
+            f"Agar munasib lage to main {business_name} ke liye ek chhota sa free demo homepage idea share kar doon{portfolio_bit} — bhejoon?"
+        )
+        demo = (
+            "Color Theme: Trustworthy navy blue, clean white, and warm gold accents.\n"
+            "4 Main Sections: 1) Admissions Open banner, 2) Principal's Note / About, 3) Facilities & Academics, 4) WhatsApp Inquiry Form.\n"
+            "Quick Hook / CTA: Quick Admission & Fee Inquiry on WhatsApp."
+        )
+        return {"msg_part1": msg1, "msg_part2": msg2, "demo_concept": demo}
+
     msg1 = (
         f"Assalam-o-Alaikum! Main {name} hoon, Karachi se web developer. "
         f"Abhi Google Maps par {business_name} dekha{rating_bit}, log aapki service ki kaafi tareef kar rahe hain{snippet}."
@@ -91,6 +109,20 @@ def generate_lead_package(
         else "Do not invent any URLs or portfolio links."
     )
 
+    is_school = any(k in category.lower() for k in ("school", "academy", "college", "tuition"))
+    if is_school:
+        category_specific_rules = f"""
+SPECIAL SCHOOL / ACADEMY RULES:
+- Keep the tone slightly more respectful and formal-friendly (still warm, natural Pakistani Roman Urdu/English — zero robotic words).
+- Address them respectfully (e.g., "Assalam-o-Alaikum" and polite phrasing like "munasib lage to", "agar aap chahein to").
+- Reference ONE real detail from parent reviews above (teachers, discipline, environment, or academics).
+- In Part 2, softly highlight that parents search Google for admissions, timings, and fee details, and offer a quick free demo homepage.
+- For Part 3 (Website Blueprint), include these EXACT 4 sections:
+  1) Admissions banner, 2) Principal's note / About, 3) Facilities, 4) WhatsApp Inquiry form.
+"""
+    else:
+        category_specific_rules = ""
+
     prompt = f"""You are {my_name}, a real freelance web developer from Karachi, Pakistan, texting a local business owner on WhatsApp.
 
 Business Details:
@@ -116,7 +148,7 @@ Part 3 — Auto Mini-Demo Concept (EXACTLY 3 short lines in clean English, for A
 - Line 1: Color Theme: ...
 - Line 2: 3 Main Sections: ...
 - Line 3: Quick Hook / CTA: ...
-
+{category_specific_rules}
 STRICTLY BAN these AI words in ALL parts: "elevate", "seamless", "digital presence", "I hope this email finds you well", "I hope this message finds you well", "revolutionize", "online presence", "transform your business".
 Do NOT use quotes around the messages, markdown bold, hashtags, or more than 1 subtle emoji total.
 
