@@ -94,7 +94,7 @@ def main() -> int:
     parser.add_argument("--dry-run", action="store_true", help="Do not send real WhatsApp/Emails")
     parser.add_argument("--force", action="store_true", help="Ignore Karachi business hours guard")
     parser.add_argument("--no-delay", action="store_true", help="Skip 2-5 min delay between leads")
-    parser.add_argument("--limit", type=int, default=5, help="Number of niches to process (1-5)")
+    parser.add_argument("--limit", type=int, default=6, help="Number of niches to process (1-6)")
     parser.add_argument("--pair", nargs=2, metavar=("IP:PORT", "CODE"), help="Pair Android Wireless Debugging")
     parser.add_argument("--connect", metavar="IP:PORT", help="Connect Android Wireless Debugging")
     parser.add_argument("--test-adb", action="store_true", help="Test USB/Wireless ADB connection")
