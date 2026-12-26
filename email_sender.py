@@ -113,21 +113,19 @@ def send_daily_digest_email(
         if demo:
             text_lines.append(f"   Demo Idea: {demo.replace(chr(10), ' | ')}")
         if channel == "whatsapp" and contact.isdigit():
-            text_lines.append(f"   Tap Msg 1: {_wa_url(contact, m1)}")
-            text_lines.append(f"   Tap Msg 2: {_wa_url(contact, m2)}")
+            full_msg = f"{m1}\n\n{m2}".strip() if (m1 and m2) else (m1 or m2)
+            text_lines.append(f"   1-Tap Send: {_wa_url(contact, full_msg)}")
         text_lines.append("")
 
         badge_color = "#25D366" if status in ("sent", "cloud_queued", "fallback_emailed") else "#555"
         buttons_html = ""
         if channel == "whatsapp" and contact.isdigit() and status in ("cloud_queued", "fallback_emailed", "dry_run"):
-            u1 = _wa_url(contact, m1)
-            u2 = _wa_url(contact, m2)
+            full_msg = f"{m1}\n\n{m2}".strip() if (m1 and m2) else (m1 or m2)
+            u_full = _wa_url(contact, full_msg)
             buttons_html = (
                 f"<div style='margin-top:10px;'>"
-                f"<a href='{u1}' style='display:inline-block;background:#25D366;color:#fff;padding:8px 12px;"
-                f"border-radius:6px;text-decoration:none;font-weight:bold;margin-right:8px;'>1️⃣ Send Msg 1</a>"
-                f"<a href='{u2}' style='display:inline-block;background:#128C7E;color:#fff;padding:8px 12px;"
-                f"border-radius:6px;text-decoration:none;font-weight:bold;'>2️⃣ Send Msg 2</a>"
+                f"<a href='{u_full}' style='display:inline-block;background:#25D366;color:#fff;padding:10px 16px;"
+                f"border-radius:8px;text-decoration:none;font-weight:bold;'>💬 1-Tap Send Full Message</a>"
                 f"</div>"
             )
 
