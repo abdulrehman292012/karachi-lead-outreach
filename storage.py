@@ -8,10 +8,19 @@ from __future__ import annotations
 import os
 import re
 import sqlite3
-from datetime import datetime, timedelta
+from datetime import timedelta
+from email.utils import parseaddr
 from typing import Any, Dict, List, Optional
 
+from utils import now_pkt, today_pkt
+
 DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "leads.db")
+
+_IDENT_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
+
+
+def _escape_like(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 def get_conn(db_path: str = DB_PATH) -> sqlite3.Connection:
@@ -21,6 +30,10 @@ def get_conn(db_path: str = DB_PATH) -> sqlite3.Connection:
 
 
 def _ensure_column(conn: sqlite3.Connection, table: str, column: str, col_type: str) -> None:
+    if not _IDENT_RE.fullmatch(table):
+        raise ValueError(f"Invalid SQL table identifier: {table!r}")
+    if not _IDENT_RE.fullmatch(column):
+        raise ValueError(f"Invalid SQL column identifier: {column!r}")
     cols = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
     if column not in cols:
         conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {col_type}")
@@ -48,6 +61,7 @@ def init_db(db_path: str = DB_PATH) -> None:
                 msg_part2 TEXT,
                 demo_concept TEXT,
                 follow_up_date TEXT,
+                follow_up_sent INTEGER DEFAULT 0,
                 replied INTEGER DEFAULT 0,
                 status TEXT NOT NULL,
                 error TEXT,
@@ -62,6 +76,7 @@ def init_db(db_path: str = DB_PATH) -> None:
         _ensure_column(conn, "leads", "msg_part2", "TEXT DEFAULT ''")
         _ensure_column(conn, "leads", "demo_concept", "TEXT DEFAULT ''")
         _ensure_column(conn, "leads", "follow_up_date", "TEXT DEFAULT ''")
+        _ensure_column(conn, "leads", "follow_up_sent", "INTEGER DEFAULT 0")
         _ensure_column(conn, "leads", "replied", "INTEGER DEFAULT 0")
 
         # Backfill normalized_phone / normalized_email for existing rows
@@ -126,6 +141,11 @@ def normalize_phone(raw: Optional[str]) -> str:
     """
     Removes '+', spaces, dashes, and any non-digit characters.
     Converts leading '00' -> stripped, leading '0' -> '92...'.
+
+    Note: Unlike `utils.normalize_pk_phone` (which strictly validates Pakistani
+    mobiles matching `923\\d{9}` and returns None for landlines), this helper
+    also normalizes landline numbers (e.g. 021-... -> 9221...) for storage
+    deduplication.
     """
     if not raw or "@" in raw:
         return ""
@@ -157,27 +177,35 @@ def is_duplicate(
     with get_conn(db_path) as conn:
         if norm_n:
             row = conn.execute(
-                "SELECT 1 FROM leads WHERE normalized_name = ? LIMIT 1", (norm_n,)
+                "SELECT 1 FROM leads WHERE normalized_name = ? "
+                "AND status NOT IN ('dry_run', 'error') LIMIT 1",
+                (norm_n,),
             ).fetchone()
             if row:
                 return True
         if norm_p:
             row = conn.execute(
-                "SELECT 1 FROM leads WHERE normalized_phone = ? LIMIT 1", (norm_p,)
+                "SELECT 1 FROM leads WHERE normalized_phone = ? "
+                "AND status NOT IN ('dry_run', 'error') LIMIT 1",
+                (norm_p,),
             ).fetchone()
             if row:
                 return True
         if norm_e:
             row = conn.execute(
-                "SELECT 1 FROM leads WHERE normalized_email = ? LIMIT 1", (norm_e,)
+                "SELECT 1 FROM leads WHERE normalized_email = ? "
+                "AND status NOT IN ('dry_run', 'error') LIMIT 1",
+                (norm_e,),
             ).fetchone()
             if row:
                 return True
         if place_url:
             clean_url = place_url.split("?")[0]
+            escaped_url = _escape_like(clean_url)
             row = conn.execute(
-                "SELECT 1 FROM leads WHERE place_url LIKE ? LIMIT 1",
-                (f"{clean_url}%",),
+                "SELECT 1 FROM leads WHERE place_url LIKE ? ESCAPE '\\' "
+                "AND status NOT IN ('dry_run', 'error') LIMIT 1",
+                (f"{escaped_url}%",),
             ).fetchone()
             if row:
                 return True
@@ -203,10 +231,10 @@ def log_lead(
     db_path: str = DB_PATH,
 ) -> int:
     combined = f"{msg_part1}\n\n{msg_part2}".strip()
-    now = datetime.now()
+    now = now_pkt()
     follow_up = (
         (now + timedelta(days=follow_up_days)).strftime("%Y-%m-%d")
-        if status in ("sent", "fallback_emailed", "cloud_queued")
+        if status == "sent"
         else ""
     )
     n_name = normalize_name(name)
@@ -219,9 +247,9 @@ def log_lead(
                 name, normalized_name, category, place_url, channel, contact,
                 normalized_phone, normalized_email,
                 rating, review_count, reviews_summary, generated_message,
-                msg_part1, msg_part2, demo_concept, follow_up_date, replied,
-                status, error, timestamp
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
+                msg_part1, msg_part2, demo_concept, follow_up_date,
+                follow_up_sent, replied, status, error, timestamp
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?)
             """,
             (
                 name.strip(),
@@ -246,14 +274,15 @@ def log_lead(
             ),
         )
         conn.commit()
-        return int(cur.lastrowid or 0)
+        return int(cur.lastrowid) if cur.rowcount and cur.lastrowid else 0
 
 
 def get_pending_follow_ups(today_str: Optional[str] = None, db_path: str = DB_PATH) -> List[Dict[str, Any]]:
     """
-    Returns leads contacted 3+ days ago who have not replied yet.
+    Returns leads contacted 3+ days ago who have not replied yet and have not
+    already received a follow-up.
     """
-    target = today_str or datetime.now().strftime("%Y-%m-%d")
+    target = today_str or today_pkt().strftime("%Y-%m-%d")
     with get_conn(db_path) as conn:
         rows = conn.execute(
             """
@@ -262,6 +291,7 @@ def get_pending_follow_ups(today_str: Optional[str] = None, db_path: str = DB_PA
              WHERE follow_up_date != ''
                AND follow_up_date <= ?
                AND COALESCE(replied, 0) = 0
+               AND COALESCE(follow_up_sent, 0) = 0
                AND status IN ('sent', 'fallback_emailed', 'cloud_queued')
              ORDER BY follow_up_date ASC
              LIMIT 10
@@ -271,13 +301,56 @@ def get_pending_follow_ups(today_str: Optional[str] = None, db_path: str = DB_PA
         return [dict(r) for r in rows]
 
 
+def mark_follow_up_sent(lead_ids: List[int], db_path: str = DB_PATH) -> int:
+    """Marks the given lead IDs as having had their follow-up sent."""
+    clean_ids = [int(i) for i in lead_ids if i is not None]
+    if not clean_ids:
+        return 0
+    placeholders = ",".join("?" for _ in clean_ids)
+    with get_conn(db_path) as conn:
+        cur = conn.execute(
+            f"UPDATE leads SET follow_up_sent = 1 WHERE id IN ({placeholders})",
+            clean_ids,
+        )
+        conn.commit()
+        return int(cur.rowcount or 0)
+
+
 def mark_replied_by_contact(contact: str, db_path: str = DB_PATH) -> None:
     if not contact:
         return
+    raw = contact.strip()
+    if "@" in raw:
+        parsed_email = parseaddr(raw)[1].strip().lower()
+        target_email = parsed_email or raw.lower()
+        with get_conn(db_path) as conn:
+            cur = conn.execute(
+                "UPDATE leads SET replied = 1 WHERE normalized_email = ?",
+                (target_email,),
+            )
+            if cur.rowcount == 0:
+                escaped = _escape_like(target_email)
+                conn.execute(
+                    "UPDATE leads SET replied = 1 WHERE lower(contact) LIKE ? ESCAPE '\\'",
+                    (f"%{escaped}%",),
+                )
+            conn.commit()
+        return
+
+    norm_p = normalize_phone(raw)
     with get_conn(db_path) as conn:
+        if norm_p:
+            cur = conn.execute(
+                "UPDATE leads SET replied = 1 WHERE normalized_phone = ?",
+                (norm_p,),
+            )
+            if cur.rowcount > 0:
+                conn.commit()
+                return
+        escaped = _escape_like(raw.lower())
         conn.execute(
-            "UPDATE leads SET replied = 1 WHERE lower(contact) LIKE ?",
-            (f"%{contact.lower().strip()}%",),
+            "UPDATE leads SET replied = 1 WHERE lower(contact) LIKE ? ESCAPE '\\'",
+            (f"%{escaped}%",),
         )
         conn.commit()
 
@@ -286,7 +359,7 @@ def start_run(mode: str = "local", db_path: str = DB_PATH) -> int:
     with get_conn(db_path) as conn:
         cur = conn.execute(
             "INSERT INTO runs (started_at, mode) VALUES (?, ?)",
-            (datetime.now().isoformat(timespec="seconds"), mode),
+            (now_pkt().isoformat(timespec="seconds"), mode),
         )
         conn.commit()
         return int(cur.lastrowid)
@@ -319,7 +392,7 @@ def finish_run(
              WHERE id = ?
             """,
             (
-                datetime.now().isoformat(timespec="seconds"),
+                now_pkt().isoformat(timespec="seconds"),
                 total_found,
                 whatsapp_sent,
                 email_sent,
@@ -337,7 +410,7 @@ def get_contacted_contacts(db_path: str = DB_PATH) -> List[Dict[str, str]]:
     with get_conn(db_path) as conn:
         rows = conn.execute(
             "SELECT name, channel, contact, timestamp FROM leads "
-            "WHERE status IN ('sent', 'dry_run', 'fallback_emailed', 'cloud_queued') AND contact != '' "
+            "WHERE status IN ('sent', 'fallback_emailed', 'cloud_queued') AND contact != '' "
             "ORDER BY id DESC LIMIT 100"
         ).fetchall()
         return [dict(r) for r in rows]
