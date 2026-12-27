@@ -14,16 +14,16 @@ import os
 import random
 import sys
 import time
-from datetime import datetime
+from email.utils import parseaddr
 from typing import Any, Dict, List, Optional, Tuple
 
 from dotenv import load_dotenv
 
-import adb_whatsapp
 import ai_writer
 import email_sender
 import scraper
 import storage
+from utils import is_within_karachi_business_hours, normalize_pk_phone, now_pkt
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 load_dotenv(os.path.join(BASE_DIR, ".env"))
@@ -32,13 +32,20 @@ load_dotenv(os.path.join(BASE_DIR, ".env"))
 DAILY_LEAD_LIMIT = 6
 
 
+def _get_adb_module():
+    """Lazy-import adb_whatsapp only when Local ADB mode or ADB CLI flags are used."""
+    import adb_whatsapp
+
+    return adb_whatsapp
+
+
 def check_business_hours() -> Tuple[bool, str]:
     """
     Guard enforcing active Karachi business hours (PKT / UTC+5):
       Slot 1: 11:30 AM - 2:00 PM PKT
       Slot 2: 5:00 PM - 8:30 PM PKT
     """
-    return adb_whatsapp.is_within_karachi_business_hours()
+    return is_within_karachi_business_hours()
 
 
 def _detect_mode(requested: str) -> str:
@@ -53,9 +60,9 @@ def _detect_mode(requested: str) -> str:
 
 
 def _notify_both(title: str, body: str, adb_serial: Optional[str]) -> None:
-    print(f"[{datetime.now().strftime('%H:%M:%S')}] {title} — {body}")
+    print(f"[{now_pkt().strftime('%H:%M:%S')}] {title} — {body}")
     if adb_serial:
-        adb_whatsapp.post_phone_notification(title, body, serial=adb_serial)
+        _get_adb_module().post_phone_notification(title, body, serial=adb_serial)
 
 
 def run_reply_check(adb_serial: Optional[str]) -> None:
@@ -63,7 +70,7 @@ def run_reply_check(adb_serial: Optional[str]) -> None:
     contacted = storage.get_contacted_contacts()
     email_targets = [c["contact"] for c in contacted if c["channel"] == "email" and "@" in c["contact"]]
     gmail_replies = email_sender.check_gmail_replies(email_targets, since_hours=24)
-    wa_notifs = adb_whatsapp.check_whatsapp_notifications(serial=adb_serial) if adb_serial else []
+    wa_notifs = _get_adb_module().check_whatsapp_notifications(serial=adb_serial) if adb_serial else []
 
     if not gmail_replies and not wa_notifs:
         print("No new replies detected right now.")
@@ -72,14 +79,15 @@ def run_reply_check(adb_serial: Optional[str]) -> None:
     lines = ["Client Reply Alert:"]
     for r in gmail_replies:
         lines.append(f"- [Email] {r['from']} | {r['subject']}")
-        storage.mark_replied_by_contact(r["from"])
+        bare_email = parseaddr(r["from"])[1].strip() or r["from"].strip()
+        storage.mark_replied_by_contact(bare_email)
     for w in wa_notifs:
         lines.append(f"- [WhatsApp] {w}")
 
     summary = "\n".join(lines)
     print(summary)
     if adb_serial:
-        adb_whatsapp.post_phone_notification(
+        _get_adb_module().post_phone_notification(
             f"Lead Bot: {len(gmail_replies) + len(wa_notifs)} Reply Alert(s)",
             summary.replace("\n", " | ")[:200],
             serial=adb_serial,
@@ -109,32 +117,36 @@ def main() -> int:
     storage.init_db()
 
     if args.pair:
-        ok, msg = adb_whatsapp.pair_wireless(args.pair[0], args.pair[1])
+        adb_mod = _get_adb_module()
+        ok, msg = adb_mod.pair_wireless(args.pair[0], args.pair[1])
         print(f"Wireless Pair: {'OK' if ok else 'FAILED'} | {msg}")
         return 0 if ok else 1
 
     if args.connect:
-        ok, msg = adb_whatsapp.connect_wireless(args.connect)
+        adb_mod = _get_adb_module()
+        ok, msg = adb_mod.connect_wireless(args.connect)
         print(f"Wireless Connect: {'OK' if ok else 'FAILED'} | {msg}")
         return 0 if ok else 1
 
     if args.test_adb:
-        ok, serial, msg = adb_whatsapp.check_device()
+        adb_mod = _get_adb_module()
+        ok, serial, msg = adb_mod.check_device()
         print(f"ADB Status: {'OK' if ok else 'NOT READY'} | {msg}")
         if ok and serial:
-            posted = adb_whatsapp.post_phone_notification(
+            posted = adb_mod.post_phone_notification(
                 "Karachi Lead Bot Ready!",
                 "Your Android phone is connected (USB/Wireless) for WhatsApp outreach.",
                 serial=serial,
             )
             print(f"Phone notification sent: {posted}")
-            print(f"Screen unlocked: {adb_whatsapp.is_screen_unlocked(serial)}")
+            print(f"Screen unlocked: {adb_mod.is_screen_unlocked(serial)}")
         return 0 if ok else 1
 
     if args.test_email:
+        my_name = os.getenv("MY_NAME", "").strip() or "Abdul Rehman"
         ok, msg = email_sender.send_status_email(
             subject="[Lead Bot] Test Alert — Gmail Connected!",
-            text_body="Assalam-o-Alaikum Abdul Rehman! Gmail SMTP is working properly.",
+            text_body=f"Assalam-o-Alaikum {my_name}! Gmail SMTP is working properly.",
         )
         print(f"Email Status: {'OK' if ok else 'FAILED'} | {msg}")
         return 0 if ok else 1
@@ -159,9 +171,11 @@ def main() -> int:
     mode = _detect_mode(args.mode)
     dry_run = args.dry_run or os.getenv("DRY_RUN", "false").lower() == "true"
 
+    adb_mod = None
     adb_ok, adb_serial, adb_msg = (False, None, "Cloud mode (ADB skipped)")
     if mode == "local":
-        adb_ok, adb_serial, adb_msg = adb_whatsapp.check_device()
+        adb_mod = _get_adb_module()
+        adb_ok, adb_serial, adb_msg = adb_mod.check_device()
     print(f"Mode: {mode.upper()} | ADB: {'CONNECTED' if adb_ok else 'OFFLINE'} — {adb_msg}")
 
     if args.check_replies:
@@ -190,8 +204,10 @@ def main() -> int:
     counts = {
         "found": 0,
         "whatsapp_sent": 0,
+        "cloud_queued": 0,
         "email_sent": 0,
         "fallback_emailed": 0,
+        "dry_run": 0,
         "skipped": 0,
         "errors": 0,
     }
@@ -202,18 +218,20 @@ def main() -> int:
         adb_serial if adb_ok else None,
     )
 
-    for idx, item in enumerate(categories, start=1):
+    try:
+        scraped_leads = scraper.find_leads_for_targets(
+            categories,
+            is_duplicate_fn=storage.is_duplicate,
+        )
+    except Exception as exc:
+        print(f"[Scraper ERROR] Batch scrape failed: {exc}")
+        scraped_leads = [None] * len(categories)
+
+    for idx, (item, lead) in enumerate(zip(categories, scraped_leads), start=1):
         category = item["category"]
         city = item.get("city", "Pakistan")
-        query = item["query"]
         print(f"\n=== [{idx}/{len(categories)}] {category} ({city}) ===")
         try:
-            lead = scraper.find_lead_for_category(
-                query=query,
-                category=category,
-                city=city,
-                is_duplicate_fn=storage.is_duplicate,
-            )
             if not lead:
                 counts["skipped"] += 1
                 _notify_both(
@@ -226,11 +244,15 @@ def main() -> int:
             counts["found"] += 1
             bname = lead["name"]
             raw_phone = lead.get("phone", "")
-            wa_phone = adb_whatsapp.normalize_pk_phone(raw_phone)
+            wa_phone = normalize_pk_phone(raw_phone)
             b_email = lead.get("email", "")
 
-            # Strict pre-AI & pre-send anti-duplicate lock
-            if storage.is_duplicate(bname, wa_phone or raw_phone or b_email, lead.get("place_url", "")):
+            # Strict pre-AI & pre-send anti-duplicate lock (check both phone and email)
+            dup_contacts = [c for c in (wa_phone or raw_phone, b_email) if c]
+            is_dup = any(
+                storage.is_duplicate(bname, c, lead.get("place_url", "")) for c in dup_contacts
+            ) if dup_contacts else storage.is_duplicate(bname, None, lead.get("place_url", ""))
+            if is_dup:
                 counts["skipped"] += 1
                 print(f"[Anti-Duplicate] Skipping already-contacted business: {bname}")
                 continue
@@ -255,7 +277,10 @@ def main() -> int:
                 # Mode A (Cloud) -> always queue as 1-tap WhatsApp links in Gmail digest
                 if mode == "cloud":
                     status = "dry_run" if dry_run else "cloud_queued"
-                    counts["fallback_emailed"] += 1
+                    if dry_run:
+                        counts["dry_run"] += 1
+                    else:
+                        counts["cloud_queued"] += 1
                     storage.log_lead(
                         name=bname,
                         category=category,
@@ -286,7 +311,7 @@ def main() -> int:
                     continue
 
                 # Mode B (Local ADB — Wireless or USB)
-                wa_res = adb_whatsapp.send_whatsapp_sequence(
+                wa_res = adb_mod.send_whatsapp_sequence(
                     wa_phone,
                     msg1,
                     msg2,
@@ -297,7 +322,10 @@ def main() -> int:
                 status = wa_res["status"]
 
                 if status in ("sent", "dry_run"):
-                    counts["whatsapp_sent"] += 1
+                    if status == "dry_run":
+                        counts["dry_run"] += 1
+                    else:
+                        counts["whatsapp_sent"] += 1
                     storage.log_lead(
                         name=bname,
                         category=category,
@@ -396,7 +424,10 @@ def main() -> int:
                 )
                 status = ("dry_run" if dry_run else "sent") if ok_em else "error"
                 if ok_em:
-                    counts["email_sent"] += 1
+                    if dry_run:
+                        counts["dry_run"] += 1
+                    else:
+                        counts["email_sent"] += 1
                 else:
                     counts["errors"] += 1
                 storage.log_lead(
@@ -428,7 +459,7 @@ def main() -> int:
                 )
                 _notify_both(
                     f"Lead {idx}/{len(categories)} Email",
-                    f"Sent Email to {bname} ({b_email})",
+                    f"{'[DRY RUN] ' if dry_run else ''}Sent Email to {bname} ({b_email})",
                     adb_serial if adb_ok else None,
                 )
                 continue
@@ -456,11 +487,13 @@ def main() -> int:
             counts["errors"] += 1
             print(f"Lead {idx}/{len(categories)} ({category}) ERROR: {exc}")
 
+    dry_part = f" | Dry Run: {counts['dry_run']}" if counts["dry_run"] else ""
     summary_text = (
         f"Found: {counts['found']}/{len(categories)} | "
         f"WA Sent (ADB): {counts['whatsapp_sent']} | "
-        f"1-Tap WA Links: {counts['fallback_emailed']} | "
-        f"Email Sent: {counts['email_sent']} | "
+        f"Cloud Queued: {counts['cloud_queued']} | "
+        f"Fallback WA Links: {counts['fallback_emailed']} | "
+        f"Email Sent: {counts['email_sent']}{dry_part} | "
         f"Skipped: {counts['skipped']} | "
         f"Errors: {counts['errors']}"
     )
@@ -479,7 +512,7 @@ def main() -> int:
 
     pending_follow_ups = storage.get_pending_follow_ups()
     if email_sender.is_email_configured():
-        email_sender.send_daily_digest_email(
+        ok_digest, _ = email_sender.send_daily_digest_email(
             mode=mode,
             dry_run=dry_run,
             summary_text=summary_text,
@@ -487,6 +520,10 @@ def main() -> int:
             pending_follow_ups=pending_follow_ups,
             follow_up_msg_fn=ai_writer.build_follow_up_message,
         )
+        if ok_digest and not dry_run and pending_follow_ups:
+            fu_ids = [fu["id"] for fu in pending_follow_ups if "id" in fu]
+            if fu_ids:
+                storage.mark_follow_up_sent(fu_ids)
 
     run_reply_check(adb_serial if adb_ok else None)
     return 0
