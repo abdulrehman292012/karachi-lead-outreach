@@ -25,13 +25,19 @@ on:
           - 'false'
           - 'true'
 
-permissions:
-  contents: write
+concurrency:
+  group: karachi-lead-outreach
+  cancel-in-progress: false
 
 jobs:
   outreach:
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    permissions:
+      contents: write
+    env:
+      DRY_RUN_INPUT: ${{ github.event.inputs.dry_run }}
+      FORCE_HOURS_INPUT: ${{ github.event.inputs.force_hours }}
 
     steps:
       - name: Checkout repository
@@ -59,21 +65,29 @@ jobs:
           OUTREACH_MODE: cloud
         run: |
           FLAGS="--mode cloud"
-          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
+          if [ "$DRY_RUN_INPUT" = "true" ]; then
             FLAGS="$FLAGS --dry-run"
           fi
-          if [ "${{ github.event.inputs.force_hours }}" = "true" ]; then
+          if [ "$FORCE_HOURS_INPUT" = "true" ]; then
             FLAGS="$FLAGS --force"
           fi
           python main.py $FLAGS
 
       - name: Auto-commit updated leads.db (Prevent Duplicates)
-        if: always()
+        if: always() && env.DRY_RUN_INPUT != 'true'
         run: |
           git config user.name "Karachi Lead Bot"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           if [ -f leads.db ]; then
             git add leads.db
-            git diff --cached --quiet || git commit -m "chore: update leads.db [skip ci]"
-            git push
+            if ! git diff --cached --quiet; then
+              git commit -m "chore: update leads.db [skip ci]"
+              for attempt in 1 2 3; do
+                git pull --rebase --autostash origin main && git push origin main && exit 0
+                echo "Push attempt $attempt failed; retrying..."
+                sleep $((attempt * 2))
+              done
+              echo "Failed to push leads.db after 3 attempts."
+              exit 1
+            fi
           fi
