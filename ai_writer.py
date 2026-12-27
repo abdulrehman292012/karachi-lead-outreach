@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import re
+import time
 from typing import Dict, List, Optional
 
 BANNED_AI_WORDS = [
@@ -26,7 +27,13 @@ BANNED_AI_WORDS = [
 def _strip_banned_phrases(text: str) -> str:
     cleaned = text.strip()
     for phrase in BANNED_AI_WORDS:
-        cleaned = re.sub(re.escape(phrase), "", cleaned, flags=re.IGNORECASE)
+        escaped = re.escape(phrase)
+        pattern = rf"\b{escaped}\b"
+        cleaned = re.sub(pattern, "", cleaned, flags=re.IGNORECASE)
+    # Clean leftover double spaces, stray punctuation, and empty gaps
+    cleaned = re.sub(r"[ \t]+([,.;:!?])", r"\1", cleaned)
+    cleaned = re.sub(r"([,;:]){2,}", r"\1", cleaned)
+    cleaned = re.sub(r"\s+—\s*(?=[,.;:!?]|$)", "", cleaned)
     cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
     cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
     return cleaned.strip()
@@ -110,8 +117,9 @@ def _fallback_package(
     rating_bit = f" ({rating} rating)" if rating else ""
     snippet = ""
     if reviews:
-        first_rev = reviews[0].replace("\n", " ").strip()
-        snippet = f' — khaas tor par "{first_rev[:70]}" padh kar acha laga'
+        first_rev = _strip_banned_phrases(reviews[0].replace("\n", " "))
+        if first_rev:
+            snippet = f' — khaas tor par "{first_rev[:70]}" padh kar acha laga'
     portfolio_bit = f" ({portfolio_url})" if portfolio_url else ""
 
     msg1 = (
@@ -159,6 +167,7 @@ def generate_lead_package(
         else "Do not invent any URLs or portfolio links."
     )
 
+    banned_list = ", ".join(f'"{w}"' for w in BANNED_AI_WORDS)
     prompt = f"""You are {my_name}, a real freelance web developer from Karachi, Pakistan, texting a local business owner in {city} on WhatsApp.
 
 Business Details:
@@ -192,45 +201,59 @@ Part 3 — Auto Mini-Demo Concept (EXACTLY 3 short lines in clean English):
 - Line 2: {guide['blueprint']}
 - Line 3: Quick Hook / CTA: ...
 
-STRICTLY BAN these AI words in ALL parts: "elevate", "seamless", "digital presence", "I hope this message finds you well", "I hope this email finds you well", "revolutionize", "online presence", "transform your business".
+STRICTLY BAN these AI words in ALL parts: {banned_list}.
 Do NOT use quotes around messages, markdown bold, hashtags, or more than 1 subtle emoji total.
 
 Output format ONLY:
 <Message 1> ||| <Message 2> ||| <3-line Demo Concept>
 """
 
-    try:
-        from google import genai
+    model_name = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
+    retry_delays = (1.5, 3.0)
+    last_exc: Optional[Exception] = None
 
-        client = genai.Client(api_key=api_key)
-        response = client.models.generate_content(
-            model="gemini-3.5-flash-lite",
-            contents=prompt,
-        )
-        raw = (response.text or "").strip().strip('"').strip("'")
-        parts = [p.strip().strip('"') for p in raw.split("|||")]
-        if len(parts) >= 3:
-            m1 = _strip_banned_phrases(parts[0])
-            m2 = _strip_banned_phrases(parts[1])
-            demo = _strip_banned_phrases(parts[2])
-            if m1 and m2:
-                return {"msg_part1": m1, "msg_part2": m2, "demo_concept": demo}
-        if len(parts) == 2:
-            m1 = _strip_banned_phrases(parts[0])
-            m2 = _strip_banned_phrases(parts[1])
-            if m1 and m2:
-                fb = _fallback_package(business_name, category, city, rating, reviews, my_name, portfolio_url)
-                return {"msg_part1": m1, "msg_part2": m2, "demo_concept": fb["demo_concept"]}
-    except Exception as exc:
-        print(f"[AI Warning] Gemini failed for {business_name}: {exc}. Using safe template.")
+    for attempt in range(len(retry_delays) + 1):
+        try:
+            from google import genai
+
+            client = genai.Client(api_key=api_key)
+            response = client.models.generate_content(
+                model=model_name,
+                contents=prompt,
+            )
+            raw = (response.text or "").strip().strip('"').strip("'")
+            parts = [p.strip().strip('"') for p in raw.split("|||")]
+            if len(parts) >= 3:
+                m1 = _strip_banned_phrases(parts[0])
+                m2 = _strip_banned_phrases(parts[1])
+                demo = _strip_banned_phrases(parts[2])
+                if m1 and m2:
+                    return {"msg_part1": m1, "msg_part2": m2, "demo_concept": demo}
+            if len(parts) == 2:
+                m1 = _strip_banned_phrases(parts[0])
+                m2 = _strip_banned_phrases(parts[1])
+                if m1 and m2:
+                    fb = _fallback_package(business_name, category, city, rating, reviews, my_name, portfolio_url)
+                    return {"msg_part1": m1, "msg_part2": m2, "demo_concept": fb["demo_concept"]}
+            break
+        except Exception as exc:
+            last_exc = exc
+            if attempt < len(retry_delays):
+                wait_s = retry_delays[attempt]
+                print(f"[AI Retry] Gemini attempt {attempt + 1} failed for {business_name}: {exc}. Retrying in {wait_s}s...")
+                time.sleep(wait_s)
+
+    if last_exc is not None:
+        print(f"[AI Warning] Gemini failed for {business_name}: {last_exc}. Using safe template.")
 
     return _fallback_package(business_name, category, city, rating, reviews, my_name, portfolio_url)
 
 
-def build_follow_up_message(business_name: str, category: str) -> str:
+def build_follow_up_message(business_name: str, category: str, days_ago: int = 3) -> str:
     my_name = os.getenv("MY_NAME", "").strip() or "Abdul Rehman"
+    days = max(1, int(days_ago or 3))
     return (
-        f"Assalam-o-Alaikum! {my_name} here again — 3 din pehle {business_name} ki website ke baare mein text kiya tha. "
+        f"Assalam-o-Alaikum! {my_name} here again — {days} din pehle {business_name} ki website ke baare mein text kiya tha. "
         f"Bas check karna tha ke kya aapko ek chhota sa free sample design dekhna hai? Koi pressure nahi!"
     )
 
