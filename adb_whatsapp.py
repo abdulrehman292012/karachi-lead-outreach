@@ -7,37 +7,23 @@ from __future__ import annotations
 import os
 import random
 import re
+import shlex
 import shutil
 import subprocess
 import time
 import urllib.parse
 import xml.etree.ElementTree as ET
-from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Tuple
 
-PKT = timezone(timedelta(hours=5))
-
-# Active Karachi business hours: 11:30 AM–2:00 PM or 5:00 PM–8:30 PM PKT
-ACTIVE_WINDOWS_PKT = [
-    ((11, 30), (14, 0)),
-    ((17, 0), (20, 30)),
-]
-
-
-def is_within_karachi_business_hours(now_pkt: Optional[datetime] = None) -> Tuple[bool, str]:
-    now = now_pkt.astimezone(PKT) if now_pkt else datetime.now(PKT)
-    cur_min = now.hour * 60 + now.minute
-    for (sh, sm), (eh, em) in ACTIVE_WINDOWS_PKT:
-        if (sh * 60 + sm) <= cur_min <= (eh * 60 + em):
-            return True, f"{now.strftime('%I:%M %p PKT')} (active business window)"
-    return (
-        False,
-        f"{now.strftime('%I:%M %p PKT')} is outside active Karachi hours (11:30 AM-2:00 PM or 5:00 PM-8:30 PM PKT)",
-    )
-
+from utils import (
+    ACTIVE_WINDOWS_PKT,
+    PKT,
+    is_within_karachi_business_hours,
+    normalize_pk_phone,
+)
 
 DEFAULT_ADB_PATHS = [
-    r"C:\Users\PC\AppData\Local\Android\platform-tools\adb.exe",
+    os.path.expandvars(r"%LOCALAPPDATA%\Android\platform-tools\adb.exe"),
     r"C:\platform-tools\adb.exe",
 ]
 
@@ -74,34 +60,6 @@ def _run_adb(args: List[str], serial: Optional[str] = None, timeout: int = 20) -
         return 124, "", f"ADB command timed out after {timeout}s"
     except Exception as exc:
         return 1, "", str(exc)
-
-
-def normalize_pk_phone(raw: str) -> Optional[str]:
-    """
-    Normalizes Pakistani mobile numbers to WhatsApp format: 923XXXXXXXXX (12 digits).
-    Returns None for Karachi landlines (021-...), toll-free numbers, or invalid inputs.
-    """
-    if not raw:
-        return None
-    digits = re.sub(r"\D", "", raw)
-    if not digits:
-        return None
-
-    # Strip leading international 00
-    if digits.startswith("00"):
-        digits = digits[2:]
-
-    # Convert 03XXXXXXXXX -> 923XXXXXXXXX
-    if digits.startswith("03") and len(digits) == 11:
-        digits = "92" + digits[1:]
-    # Convert 3XXXXXXXXX -> 923XXXXXXXXX
-    elif digits.startswith("3") and len(digits) == 10:
-        digits = "92" + digits
-
-    # Must strictly be a Pakistani mobile: 923 + 9 digits = 12 digits
-    if re.fullmatch(r"923\d{9}", digits):
-        return digits
-    return None
 
 
 def build_wa_link(phone: str, message: str) -> str:
@@ -238,8 +196,9 @@ def post_phone_notification(title: str, body: str, serial: Optional[str] = None,
         if not ok or not serial:
             return False
 
-    safe_title = title.replace('"', "'").replace("\n", " ")[:60]
-    safe_body = body.replace('"', "'").replace("\n", " ")[:220]
+    safe_title = re.sub(r"[\x00-\x1f\x7f]+", " ", title or "").replace('"', "'").strip()[:60]
+    safe_body = re.sub(r"[\x00-\x1f\x7f]+", " ", body or "").replace('"', "'").strip()[:220]
+    safe_tag = re.sub(r"[^a-zA-Z0-9_.-]", "_", tag or "")[:40] or "lead_bot"
     cmd = [
         "shell",
         "cmd",
@@ -248,9 +207,9 @@ def post_phone_notification(title: str, body: str, serial: Optional[str] = None,
         "-S",
         "bigtext",
         "-t",
-        safe_title,
-        tag,
-        safe_body,
+        shlex.quote(safe_title),
+        shlex.quote(safe_tag),
+        shlex.quote(safe_body),
     ]
     rc, _, _ = _run_adb(cmd, serial=serial, timeout=10)
     return rc == 0
@@ -343,7 +302,7 @@ def send_whatsapp_message(
 
     # Open chat via Android VIEW intent
     rc, out, err = _run_adb(
-        ["shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", f"'{wa_link}'"],
+        ["shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", shlex.quote(wa_link)],
         serial=detected_serial,
         timeout=15,
     )
