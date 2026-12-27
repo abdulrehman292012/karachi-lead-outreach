@@ -17,6 +17,8 @@ from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from typing import Any, Dict, List, Tuple
 
+from utils import PKT, normalize_pk_phone, now_pkt
+
 SMTP_HOST = "smtp.gmail.com"
 SMTP_PORT = 465
 IMAP_HOST = "imap.gmail.com"
@@ -75,6 +77,29 @@ def _wa_url(phone: str, text: str) -> str:
     return f"https://wa.me/{phone}?text={urllib.parse.quote(text, safe='')}"
 
 
+def _resolve_wa_phone(contact: str) -> str:
+    """Normalizes a contact string to a digits-only PK WhatsApp number if possible."""
+    raw = (contact or "").strip()
+    if not raw:
+        return ""
+    if raw.isdigit():
+        return raw
+    return normalize_pk_phone(raw) or ""
+
+
+def _calc_days_ago(timestamp_str: str, default: int = 3) -> int:
+    if not timestamp_str:
+        return default
+    try:
+        dt = datetime.fromisoformat(str(timestamp_str).replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=PKT)
+        delta_days = (now_pkt() - dt.astimezone(PKT)).days
+        return max(1, delta_days)
+    except Exception:
+        return default
+
+
 def send_daily_digest_email(
     *,
     mode: str,
@@ -87,12 +112,12 @@ def send_daily_digest_email(
     """
     Sends a clean HTML + plain text Daily Dispatch Digest containing:
       - Run summary (mode, counts)
-      - 1-Tap WhatsApp buttons (Msg 1 + Msg 2) for WhatsApp leads
+      - Single 1-Tap Send Full Message WhatsApp button for WhatsApp leads
       - Auto Mini-Demo Concept (3-line website idea) for each lead
       - Pending Follow-Ups Today (+3 days) with 1-tap bump links
     """
     text_lines = [
-        f"Karachi Lead Bot Daily Digest — {datetime.now().strftime('%Y-%m-%d %H:%M')}",
+        f"Karachi Lead Bot Daily Digest — {now_pkt().strftime('%Y-%m-%d %H:%M PKT')}",
         f"Mode: {mode.upper()} {'(DRY RUN)' if dry_run else '(LIVE)'}",
         summary_text,
         "",
@@ -105,6 +130,7 @@ def send_daily_digest_email(
         status = item.get("status", "")
         channel = item.get("channel", "")
         contact = item.get("contact", "")
+        wa_digits = _resolve_wa_phone(contact) if channel == "whatsapp" else ""
         m1 = item.get("msg_part1", "")
         m2 = item.get("msg_part2", "")
         demo = item.get("demo_concept", "")
@@ -112,16 +138,16 @@ def send_daily_digest_email(
         text_lines.append(f"{i}. {name} ({cat}) — [{channel}/{status}] {contact}")
         if demo:
             text_lines.append(f"   Demo Idea: {demo.replace(chr(10), ' | ')}")
-        if channel == "whatsapp" and contact.isdigit():
+        if channel == "whatsapp" and wa_digits:
             full_msg = f"{m1}\n\n{m2}".strip() if (m1 and m2) else (m1 or m2)
-            text_lines.append(f"   1-Tap Send: {_wa_url(contact, full_msg)}")
+            text_lines.append(f"   1-Tap Send: {_wa_url(wa_digits, full_msg)}")
         text_lines.append("")
 
         badge_color = "#25D366" if status in ("sent", "cloud_queued", "fallback_emailed") else "#555"
         buttons_html = ""
-        if channel == "whatsapp" and contact.isdigit() and status in ("cloud_queued", "fallback_emailed", "dry_run"):
+        if channel == "whatsapp" and wa_digits and status in ("cloud_queued", "fallback_emailed", "dry_run"):
             full_msg = f"{m1}\n\n{m2}".strip() if (m1 and m2) else (m1 or m2)
-            u_full = _wa_url(contact, full_msg)
+            u_full = html.escape(_wa_url(wa_digits, full_msg), quote=True)
             buttons_html = (
                 f"<div style='margin-top:10px;'>"
                 f"<a href='{u_full}' style='display:inline-block;background:#25D366;color:#fff;padding:10px 16px;"
@@ -164,14 +190,20 @@ def send_daily_digest_email(
             fu_cat = fu.get("category", "")
             fu_contact = fu.get("contact", "")
             fu_ch = fu.get("channel", "")
-            bump = follow_up_msg_fn(fu_name, fu_cat)
+            fu_wa_digits = _resolve_wa_phone(fu_contact) if fu_ch == "whatsapp" else ""
+            days_ago = _calc_days_ago(fu.get("timestamp", ""), default=3)
+            try:
+                bump = follow_up_msg_fn(fu_name, fu_cat, days_ago=days_ago)
+            except TypeError:
+                bump = follow_up_msg_fn(fu_name, fu_cat)
             text_lines.append(f"- {fu_name} ({fu_contact})")
             link_btn = ""
-            if fu_ch == "whatsapp" and fu_contact.isdigit():
-                fu_url = _wa_url(fu_contact, bump)
+            if fu_ch == "whatsapp" and fu_wa_digits:
+                fu_url = _wa_url(fu_wa_digits, bump)
+                fu_url_esc = html.escape(fu_url, quote=True)
                 text_lines.append(f"  Bump Link: {fu_url}")
                 link_btn = (
-                    f" <a href='{fu_url}' style='background:#ed8936;color:#fff;padding:4px 10px;"
+                    f" <a href='{fu_url_esc}' style='background:#ed8936;color:#fff;padding:4px 10px;"
                     f"border-radius:5px;text-decoration:none;font-size:12px;'>Send Polite Bump</a>"
                 )
             fu_items.append(
@@ -222,13 +254,14 @@ def check_gmail_replies(contacted_emails: List[str], since_hours: int = 24) -> L
         return []
 
     replies = []
+    mail = None
     try:
-        since_date = (datetime.now() - timedelta(hours=since_hours)).strftime("%d-%b-%Y")
-        mail = imaplib.IMAP4_SSL(IMAP_HOST, IMAP_PORT)
+        since_date = (now_pkt() - timedelta(hours=since_hours)).strftime("%d-%b-%Y")
+        mail = imaplib.IMAP4_SSL(IMAP_HOST, IMAP_PORT, timeout=20)
         mail.login(addr, pwd)
         mail.select("INBOX")
         _, data = mail.search(None, f'(SINCE "{since_date}")')
-        ids = data[0].split()[-50:]
+        ids = data[0].split()[-100:]
         for msg_id in ids:
             _, msg_data = mail.fetch(msg_id, "(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])")
             raw = msg_data[0][1] if msg_data and msg_data[0] else b""
@@ -243,7 +276,16 @@ def check_gmail_replies(contacted_emails: List[str], since_hours: int = 24) -> L
                         "date": hdr.get("Date", ""),
                     }
                 )
-        mail.logout()
     except Exception as exc:
         print(f"[IMAP Warning] Reply check failed: {exc}")
+    finally:
+        if mail is not None:
+            try:
+                mail.close()
+            except Exception:
+                pass
+            try:
+                mail.logout()
+            except Exception:
+                pass
     return replies
