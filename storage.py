@@ -48,6 +48,9 @@ def init_db(db_path: str = DB_PATH) -> None:
                 name TEXT NOT NULL,
                 normalized_name TEXT NOT NULL,
                 category TEXT NOT NULL,
+                city TEXT DEFAULT '',
+                address TEXT DEFAULT '',
+                opening_hours TEXT DEFAULT '',
                 place_url TEXT,
                 channel TEXT,
                 contact TEXT,
@@ -70,6 +73,9 @@ def init_db(db_path: str = DB_PATH) -> None:
             """
         )
         # Safe migrations for existing leads.db created with older schema
+        _ensure_column(conn, "leads", "city", "TEXT DEFAULT ''")
+        _ensure_column(conn, "leads", "address", "TEXT DEFAULT ''")
+        _ensure_column(conn, "leads", "opening_hours", "TEXT DEFAULT ''")
         _ensure_column(conn, "leads", "normalized_phone", "TEXT DEFAULT ''")
         _ensure_column(conn, "leads", "normalized_email", "TEXT DEFAULT ''")
         _ensure_column(conn, "leads", "msg_part1", "TEXT DEFAULT ''")
@@ -224,6 +230,9 @@ def log_lead(
     demo_concept: str = "",
     status: str,
     place_url: str = "",
+    city: str = "",
+    address: str = "",
+    opening_hours: str = "",
     rating: str = "",
     review_count: str = "",
     error: str = "",
@@ -244,17 +253,21 @@ def log_lead(
         cur = conn.execute(
             """
             INSERT OR IGNORE INTO leads (
-                name, normalized_name, category, place_url, channel, contact,
+                name, normalized_name, category, city, address, opening_hours,
+                place_url, channel, contact,
                 normalized_phone, normalized_email,
                 rating, review_count, reviews_summary, generated_message,
                 msg_part1, msg_part2, demo_concept, follow_up_date,
                 follow_up_sent, replied, status, error, timestamp
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?)
             """,
             (
                 name.strip(),
                 n_name,
                 category.strip(),
+                (city or "").strip(),
+                (address or "").strip(),
+                (opening_hours or "").strip(),
                 place_url.strip(),
                 channel.strip(),
                 (contact or "").strip(),
