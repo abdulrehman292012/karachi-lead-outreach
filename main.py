@@ -23,6 +23,7 @@ import ai_writer
 import email_sender
 import scraper
 import storage
+import supabase_sync
 from utils import is_within_karachi_business_hours, normalize_pk_phone, now_pkt
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -292,21 +293,35 @@ def main() -> int:
                         demo_concept=demo_concept,
                         status=status,
                         place_url=lead.get("place_url", ""),
+                        city=lead.get("city", city),
+                        address=lead.get("address", ""),
+                        opening_hours=lead.get("opening_hours", ""),
                         rating=lead.get("rating", ""),
                         review_count=lead.get("review_count", ""),
                     )
-                    leads_detail.append(
-                        {
-                            "name": bname,
-                            "category": category,
-                            "channel": "whatsapp",
-                            "contact": wa_phone,
-                            "status": status,
-                            "msg_part1": msg1,
-                            "msg_part2": msg2,
-                            "demo_concept": demo_concept,
-                        }
-                    )
+                    detail_entry = {
+                        "name": bname,
+                        "category": category,
+                        "city": lead.get("city", city),
+                        "address": lead.get("address", ""),
+                        "opening_hours": lead.get("opening_hours", ""),
+                        "place_url": lead.get("place_url", ""),
+                        "rating": lead.get("rating", ""),
+                        "review_count": lead.get("review_count", ""),
+                        "reviews_summary": reviews_summary,
+                        "channel": "whatsapp",
+                        "contact": wa_phone,
+                        "normalized_name": storage.normalize_name(bname),
+                        "normalized_phone": storage.normalize_phone(wa_phone),
+                        "normalized_email": "",
+                        "status": status,
+                        "msg_part1": msg1,
+                        "msg_part2": msg2,
+                        "demo_concept": demo_concept,
+                    }
+                    leads_detail.append(detail_entry)
+                    if not dry_run and supabase_sync.is_configured():
+                        supabase_sync.upsert_lead(detail_entry)
                     print(f"Cloud Mode: queued 1-tap WhatsApp links for {bname} (+{wa_phone})")
                     continue
 
