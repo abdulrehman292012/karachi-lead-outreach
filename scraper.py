@@ -229,6 +229,23 @@ def _find_lead_on_page(
                     if not phone:
                         phone = (phone_loc.first.get_attribute("aria-label") or "").replace("Phone:", "").strip()
 
+                # Extract full Google Maps address / location
+                address = ""
+                addr_loc = page.locator("button[data-item-id='address']")
+                if addr_loc.count() > 0:
+                    address = (addr_loc.first.get_attribute("aria-label") or "").replace("Address:", "").strip()
+                    if not address:
+                        address = (addr_loc.first.inner_text() or "").strip()
+
+                # Extract opening hours (best effort)
+                opening_hours = ""
+                oh_loc = page.locator("button[data-item-id='oh'], div[aria-label*='hours'], button[aria-label*='Hours']")
+                if oh_loc.count() > 0:
+                    opening_hours = (oh_loc.first.get_attribute("aria-label") or "").strip()
+                    if not opening_hours:
+                        opening_hours = (oh_loc.first.inner_text() or "").replace("\n", " | ").strip()
+                opening_hours = opening_hours[:240]
+
                 body_text = ""
                 try:
                     body_text = page.locator("div[role='main']").first.inner_text(timeout=5000)
@@ -250,6 +267,8 @@ def _find_lead_on_page(
                     "name": name,
                     "category": category,
                     "city": city,
+                    "address": address,
+                    "opening_hours": opening_hours,
                     "query": query,
                     "place_url": url,
                     "rating": rating,
