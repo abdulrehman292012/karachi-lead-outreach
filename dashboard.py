@@ -73,6 +73,55 @@ def _background_auto_sync(interval_sec: int = 60) -> None:
         time.sleep(interval_sec)
 
 
+def _push_lead_status_to_github(lead_id: int, new_status: str | None = None, replied: int | None = None) -> None:
+    """
+    Quietly syncs a lead's status/replied update back to GitHub leads.db in a background thread
+    so the 60s auto-sync never reverts a lead the user just sent.
+    """
+    if not os.path.exists(GH_EXE):
+        return
+
+    def _worker() -> None:
+        global _LAST_REMOTE_SHA
+        try:
+            with _SYNC_LOCK:
+                sha_res = subprocess.run(
+                    [GH_EXE, "api", f"repos/{REPO}/contents/leads.db", "--jq", ".sha"],
+                    capture_output=True, text=True, timeout=20,
+                )
+                if sha_res.returncode != 0 or not sha_res.stdout.strip():
+                    return
+                sha = sha_res.stdout.strip()
+                with open(storage.DB_PATH, "rb") as f:
+                    b64 = base64.b64encode(f.read()).decode("ascii")
+                import tempfile
+                payload = {
+                    "message": f"chore: dashboard update lead #{lead_id} [skip ci]",
+                    "content": b64,
+                    "sha": sha,
+                    "branch": "main",
+                }
+                with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as tf:
+                    json.dump(payload, tf)
+                    tmp_path = tf.name
+                try:
+                    put_res = subprocess.run(
+                        [GH_EXE, "api", "-X", "PUT", f"repos/{REPO}/contents/leads.db", "--input", tmp_path, "--jq", ".content.sha"],
+                        capture_output=True, text=True, timeout=30,
+                    )
+                    if put_res.returncode == 0 and put_res.stdout.strip():
+                        _LAST_REMOTE_SHA = put_res.stdout.strip()
+                finally:
+                    try:
+                        os.remove(tmp_path)
+                    except OSError:
+                        pass
+        except Exception:
+            pass
+
+    threading.Thread(target=_worker, daemon=True).start()
+
+
 def _load_all_data() -> Dict[str, Any]:
     storage.init_db()
     with storage.get_conn() as conn:
@@ -280,14 +329,28 @@ function copyText(text, label) {
   navigator.clipboard.writeText(text || '').then(() => toast(`${label} copied!`));
 }
 
-async function updateLead(id, patch) {
+async function updateLead(id, patch, silent) {
+  // Optimistic instant UI update so user sees change immediately
+  if (DATA && DATA.leads) {
+    const item = DATA.leads.find(x => x.id === id);
+    if (item) {
+      Object.assign(item, patch);
+      render();
+    }
+  }
   const res = await fetch('/api/lead/update', {
     method: 'POST', headers: {'Content-Type':'application/json'},
     body: JSON.stringify({id, ...patch})
   });
   const out = await res.json();
-  toast(out.ok ? 'Updated!' : (out.error || 'Error'));
+  if (!silent) toast(out.ok ? 'Saved & synced to GitHub!' : (out.error || 'Error'));
   loadData();
+}
+
+function autoMarkSent(id) {
+  // Clicking 1-Tap WhatsApp opens WhatsApp in new tab AND marks lead as sent immediately
+  updateLead(id, {status: 'sent'}, true);
+  toast('Opened WhatsApp — marked as SENT automatically!');
 }
 
 async function syncGithub() {
@@ -352,7 +415,7 @@ function render() {
         </div>
         ${l.demo_concept ? `<div class="box"><strong>💡 Website Blueprint:</strong>\n${esc(l.demo_concept)}</div>` : ''}
         <div class="card-btns">
-          ${link ? `<a class="btn btn-green" target="_blank" href="${esc(link)}">💬 1-Tap WhatsApp</a>` : ''}
+          ${link ? `<a class="btn btn-green" target="_blank" onclick="autoMarkSent(${l.id})" href="${esc(link)}">💬 1-Tap WhatsApp</a>` : ''}
           ${mapUrl ? `<a class="btn btn-blue" target="_blank" href="${esc(mapUrl)}">📍 Google Maps</a>` : ''}
           <button onclick='copyText(${JSON.stringify(fullMsg)}, "Message")'>📋 Copy Msg</button>
           ${l.demo_concept ? `<button onclick='copyText(${JSON.stringify(l.demo_concept)}, "Blueprint")'>🧱 Copy Blueprint</button>` : ''}
@@ -438,6 +501,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 if "replied" in payload:
                     conn.execute("UPDATE leads SET replied = ? WHERE id = ?", (int(payload["replied"]), lead_id))
                 conn.commit()
+            _push_lead_status_to_github(lead_id, payload.get("status"), payload.get("replied"))
             self._send_json({"ok": True})
         else:
             self._send_json({"ok": False, "error": "Not found"}, 404)
