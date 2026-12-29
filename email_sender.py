@@ -127,6 +127,12 @@ def send_daily_digest_email(
     for i, item in enumerate(leads_detail, 1):
         name = item.get("name", "Unknown")
         cat = item.get("category", "")
+        city = item.get("city", "")
+        address = item.get("address", "")
+        hours = item.get("opening_hours", "")
+        place_url = item.get("place_url", "")
+        rating = item.get("rating", "")
+        review_count = item.get("review_count", "")
         status = item.get("status", "")
         channel = item.get("channel", "")
         contact = item.get("contact", "")
@@ -135,7 +141,15 @@ def send_daily_digest_email(
         m2 = item.get("msg_part2", "")
         demo = item.get("demo_concept", "")
 
-        text_lines.append(f"{i}. {name} ({cat}) — [{channel}/{status}] {contact}")
+        text_lines.append(f"{i}. {name} ({cat}{' · ' + city if city else ''}) — [{channel}/{status}] {contact}")
+        if rating or review_count:
+            text_lines.append(f"   Rating: {rating} ({review_count})")
+        if address:
+            text_lines.append(f"   Address: {address}")
+        if hours:
+            text_lines.append(f"   Hours: {hours}")
+        if place_url:
+            text_lines.append(f"   Google Maps: {place_url}")
         if demo:
             text_lines.append(f"   Demo Idea: {demo.replace(chr(10), ' | ')}")
         if channel == "whatsapp" and wa_digits:
@@ -145,14 +159,37 @@ def send_daily_digest_email(
 
         badge_color = "#25D366" if status in ("sent", "cloud_queued", "fallback_emailed") else "#555"
         buttons_html = ""
+        btn_parts = []
         if channel == "whatsapp" and wa_digits and status in ("cloud_queued", "fallback_emailed", "dry_run"):
             full_msg = f"{m1}\n\n{m2}".strip() if (m1 and m2) else (m1 or m2)
             u_full = html.escape(_wa_url(wa_digits, full_msg), quote=True)
-            buttons_html = (
-                f"<div style='margin-top:10px;'>"
+            btn_parts.append(
                 f"<a href='{u_full}' style='display:inline-block;background:#25D366;color:#fff;padding:10px 16px;"
-                f"border-radius:8px;text-decoration:none;font-weight:bold;'>💬 1-Tap Send Full Message</a>"
-                f"</div>"
+                f"border-radius:8px;text-decoration:none;font-weight:bold;margin-right:8px;'>💬 1-Tap Send Full Message</a>"
+            )
+        if place_url:
+            safe_map = html.escape(place_url, quote=True)
+            btn_parts.append(
+                f"<a href='{safe_map}' style='display:inline-block;background:#1a73e8;color:#fff;padding:10px 14px;"
+                f"border-radius:8px;text-decoration:none;font-weight:bold;'>📍 Google Maps Data</a>"
+            )
+        if btn_parts:
+            buttons_html = f"<div style='margin-top:10px;'>{''.join(btn_parts)}</div>"
+
+        maps_meta_parts = []
+        if city:
+            maps_meta_parts.append(f"<strong>City:</strong> {html.escape(city)}")
+        if rating or review_count:
+            maps_meta_parts.append(f"<strong>Rating:</strong> {html.escape(str(rating))} ({html.escape(str(review_count))})")
+        if address:
+            maps_meta_parts.append(f"<strong>Address:</strong> {html.escape(address)}")
+        if hours:
+            maps_meta_parts.append(f"<strong>Hours:</strong> {html.escape(hours)}")
+        maps_meta_html = ""
+        if maps_meta_parts:
+            maps_meta_html = (
+                f"<div style='margin-top:8px;padding:8px 10px;background:#f7fafc;border-radius:6px;"
+                f"font-size:12px;color:#2d3748;'>{' &nbsp;|&nbsp; '.join(maps_meta_parts)}</div>"
             )
 
         demo_html = ""
@@ -178,7 +215,7 @@ def send_daily_digest_email(
             f"<span style='background:{badge_color};color:#fff;padding:2px 8px;border-radius:12px;"
             f"font-size:11px;margin-left:6px;'>{html.escape(channel)} · {html.escape(status)}</span></div>"
             f"<div style='font-size:12px;color:#555;margin-top:2px;'>Contact: {html.escape(contact)}</div>"
-            f"{msg_preview}{buttons_html}{demo_html}</div>"
+            f"{maps_meta_html}{msg_preview}{buttons_html}{demo_html}</div>"
         )
 
     followup_html = ""
