@@ -11,6 +11,8 @@ import io
 import json
 import os
 import subprocess
+import threading
+import time
 import urllib.parse
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -30,6 +32,45 @@ HOST = "127.0.0.1"
 PORT = 8787
 REPO = os.getenv("GITHUB_REPO", "abdulrehman292012/karachi-lead-outreach").strip()
 GH_EXE = os.getenv("GH_EXE", r"C:\Program Files\GitHub CLI\gh.exe").strip()
+_LAST_REMOTE_SHA = ""
+_LAST_SYNC_TIME = ""
+_SYNC_LOCK = threading.Lock()
+
+
+def _get_remote_db_sha() -> str:
+    if not os.path.exists(GH_EXE):
+        return ""
+    try:
+        res = subprocess.run(
+            [GH_EXE, "api", f"repos/{REPO}/contents/leads.db", "--jq", ".sha"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        if res.returncode == 0:
+            return res.stdout.strip()
+    except Exception:
+        pass
+    return ""
+
+
+def _background_auto_sync(interval_sec: int = 60) -> None:
+    """
+    Quietly checks GitHub every 60s for a new leads.db commit SHA and
+    downloads it automatically so the dashboard stays live without manual clicks.
+    """
+    global _LAST_REMOTE_SHA
+    while True:
+        try:
+            remote_sha = _get_remote_db_sha()
+            if remote_sha and remote_sha != _LAST_REMOTE_SHA:
+                with _SYNC_LOCK:
+                    out = _sync_from_github()
+                    if out.get("ok"):
+                        _LAST_REMOTE_SHA = remote_sha
+        except Exception:
+            pass
+        time.sleep(interval_sec)
 
 
 def _load_all_data() -> Dict[str, Any]:
@@ -51,6 +92,8 @@ def _load_all_data() -> Dict[str, Any]:
         "in_business_hours": in_hrs,
         "hours_msg": hrs_msg,
         "supabase_connected": supabase_sync.is_configured(),
+        "auto_sync": True,
+        "last_sync": _LAST_SYNC_TIME,
         "repo": REPO,
         "counts": counts,
         "leads": leads,
@@ -76,6 +119,8 @@ def _sync_from_github() -> Dict[str, Any]:
             f.write(raw)
         os.replace(tmp, storage.DB_PATH)
         storage.init_db()
+        global _LAST_SYNC_TIME
+        _LAST_SYNC_TIME = now_pkt().strftime("%I:%M:%S %p PKT")
         return {"ok": True, "message": "Synced latest leads.db from GitHub!"}
     except Exception as exc:
         return {"ok": False, "error": str(exc)}
@@ -207,6 +252,7 @@ async function loadData() {
   DATA = await res.json();
   document.getElementById('statusLine').textContent =
     `${DATA.pkt_now} | ${DATA.in_business_hours ? '🟢 Active PKT Window' : '🟡 Outside PKT Window'} | ` +
+    `Auto-Sync: 🟢 ON${DATA.last_sync ? ' (Last: ' + DATA.last_sync + ')' : ''} | ` +
     `Supabase: ${DATA.supabase_connected ? '🟢 Connected' : '⚪ Not Connected (SQLite active)'}`;
   const c = DATA.counts;
   document.getElementById('stats').innerHTML = `
@@ -318,6 +364,7 @@ function render() {
 }
 
 loadData();
+setInterval(loadData, 30000);
 </script>
 </body>
 </html>
@@ -400,7 +447,10 @@ def main() -> None:
     storage.init_db()
     url = f"http://{HOST}:{PORT}"
     print(f"Lead Outreach Control Center running at {url}")
+    print("Auto-sync enabled: checks GitHub every 60s, refreshes UI every 30s.")
     print("Press Ctrl+C to stop.")
+    t = threading.Thread(target=_background_auto_sync, kwargs={"interval_sec": 60}, daemon=True)
+    t.start()
     Timer(0.8, lambda: webbrowser.open(url)).start()
     server = ThreadingHTTPServer((HOST, PORT), DashboardHandler)
     try:
