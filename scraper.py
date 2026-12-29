@@ -17,6 +17,14 @@ from utils import normalize_pk_phone, today_pkt
 
 EMAIL_REGEX = re.compile(r"[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}")
 
+# Default nearby area around Abdul Rehman's location (5A, 11/11, Nazimabad, Karachi)
+USER_HOME_QUERIES = [
+    {"category": "Restaurant", "city": "Nazimabad, Karachi", "query": "Restaurants near Nazimabad Karachi"},
+    {"category": "Cafe", "city": "Nazimabad, Karachi", "query": "Cafes near Nazimabad Karachi"},
+    {"category": "Bakery", "city": "Nazimabad, Karachi", "query": "Bakeries near Nazimabad Karachi"},
+    {"category": "Restaurant", "city": "North Nazimabad, Karachi", "query": "Restaurants near North Nazimabad Karachi"},
+]
+
 # All major Pakistani cities (rotated automatically each day)
 PAKISTAN_CITIES = [
     "Karachi",
