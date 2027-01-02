@@ -128,8 +128,13 @@ def send_daily_digest_email(
         name = item.get("name", "Unknown")
         cat = item.get("category", "")
         city = item.get("city", "")
+        region = item.get("region", "pakistan")
+        language = item.get("language", "hinglish")
         address = item.get("address", "")
         hours = item.get("opening_hours", "")
+        instagram = item.get("instagram", "")
+        source_url = item.get("source_url", "")
+        trust_score = int(item.get("trust_score", 0) or 0)
         place_url = item.get("place_url", "")
         rating = item.get("rating", "")
         review_count = item.get("review_count", "")
@@ -141,15 +146,20 @@ def send_daily_digest_email(
         m2 = item.get("msg_part2", "")
         demo = item.get("demo_concept", "")
 
-        text_lines.append(f"{i}. {name} ({cat}{' · ' + city if city else ''}) — [{channel}/{status}] {contact}")
+        region_tag = "🌍 INTL" if region == "international" else "🇵🇰 PK"
+        text_lines.append(f"{i}. [{region_tag}] {name} ({cat}{' · ' + city if city else ''}) — [{channel}/{status}] {contact}")
+        if trust_score:
+            text_lines.append(f"   Trust Score: {trust_score}/100")
         if rating or review_count:
             text_lines.append(f"   Rating: {rating} ({review_count})")
         if address:
             text_lines.append(f"   Address: {address}")
         if hours:
             text_lines.append(f"   Hours: {hours}")
-        if place_url:
-            text_lines.append(f"   Google Maps: {place_url}")
+        if instagram:
+            text_lines.append(f"   Instagram: {instagram}")
+        if source_url or place_url:
+            text_lines.append(f"   Link: {source_url or place_url}")
         if demo:
             text_lines.append(f"   Demo Idea: {demo.replace(chr(10), ' | ')}")
         if channel == "whatsapp" and wa_digits:
@@ -158,27 +168,44 @@ def send_daily_digest_email(
         text_lines.append("")
 
         badge_color = "#25D366" if status in ("sent", "cloud_queued", "fallback_emailed") else "#555"
+        region_color = "#7c3aed" if region == "international" else "#0f766e"
         buttons_html = ""
         btn_parts = []
         if channel == "whatsapp" and wa_digits and status in ("cloud_queued", "fallback_emailed", "dry_run"):
             full_msg = f"{m1}\n\n{m2}".strip() if (m1 and m2) else (m1 or m2)
             u_full = html.escape(_wa_url(wa_digits, full_msg), quote=True)
             btn_parts.append(
-                f"<a href='{u_full}' style='display:inline-block;background:#25D366;color:#fff;padding:10px 16px;"
-                f"border-radius:8px;text-decoration:none;font-weight:bold;margin-right:8px;'>💬 1-Tap Send Full Message</a>"
+                f"<a href='{u_full}' style='display:inline-block;background:#25D366;color:#fff;padding:10px 14px;"
+                f"border-radius:8px;text-decoration:none;font-weight:bold;margin:0 6px 6px 0;'>💬 1-Tap WhatsApp</a>"
             )
-        if place_url:
+        if instagram:
+            safe_ig = html.escape(instagram, quote=True)
+            btn_parts.append(
+                f"<a href='{safe_ig}' style='display:inline-block;background:#E1306C;color:#fff;padding:10px 14px;"
+                f"border-radius:8px;text-decoration:none;font-weight:bold;margin:0 6px 6px 0;'>📸 Instagram</a>"
+            )
+        if channel == "web_job" and (source_url or place_url):
+            safe_post = html.escape(source_url or place_url, quote=True)
+            btn_parts.append(
+                f"<a href='{safe_post}' style='display:inline-block;background:#f59e0b;color:#fff;padding:10px 14px;"
+                f"border-radius:8px;text-decoration:none;font-weight:bold;margin:0 6px 6px 0;'>🔗 View Job Post</a>"
+            )
+        elif place_url:
             safe_map = html.escape(place_url, quote=True)
             btn_parts.append(
                 f"<a href='{safe_map}' style='display:inline-block;background:#1a73e8;color:#fff;padding:10px 14px;"
-                f"border-radius:8px;text-decoration:none;font-weight:bold;'>📍 Google Maps Data</a>"
+                f"border-radius:8px;text-decoration:none;font-weight:bold;margin:0 6px 6px 0;'>📍 Google Maps</a>"
             )
         if btn_parts:
             buttons_html = f"<div style='margin-top:10px;'>{''.join(btn_parts)}</div>"
 
         maps_meta_parts = []
+        if trust_score:
+            maps_meta_parts.append(f"<strong>Verified Trust:</strong> {trust_score}/100")
         if city:
-            maps_meta_parts.append(f"<strong>City:</strong> {html.escape(city)}")
+            maps_meta_parts.append(f"<strong>Location:</strong> {html.escape(city)}")
+        if language:
+            maps_meta_parts.append(f"<strong>Lang:</strong> {html.escape(language.upper())}")
         if rating or review_count:
             maps_meta_parts.append(f"<strong>Rating:</strong> {html.escape(str(rating))} ({html.escape(str(review_count))})")
         if address:
@@ -212,8 +239,9 @@ def send_daily_digest_email(
             f"<div style='margin-bottom:16px;padding:14px;border:1px solid #e2e8f0;border-radius:10px;'>"
             f"<div style='font-size:15px;'><strong>{i}. {html.escape(name)}</strong> "
             f"<span style='color:#666;'>({html.escape(cat)})</span> "
+            f"<span style='background:{region_color};color:#fff;padding:2px 8px;border-radius:12px;font-size:11px;margin-left:6px;'>{region_tag}</span>"
             f"<span style='background:{badge_color};color:#fff;padding:2px 8px;border-radius:12px;"
-            f"font-size:11px;margin-left:6px;'>{html.escape(channel)} · {html.escape(status)}</span></div>"
+            f"font-size:11px;margin-left:4px;'>{html.escape(channel)} · {html.escape(status)}</span></div>"
             f"<div style='font-size:12px;color:#555;margin-top:2px;'>Contact: {html.escape(contact)}</div>"
             f"{maps_meta_html}{msg_preview}{buttons_html}{demo_html}</div>"
         )
