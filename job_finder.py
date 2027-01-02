@@ -56,6 +56,15 @@ SPAM_OR_LOW_TRUST = (
 
 EMAIL_RE = re.compile(r"[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}")
 IG_RE = re.compile(r"https?://(?:www\.)?instagram\.com/([A-Za-z0-9_.]+)", re.IGNORECASE)
+PHONE_RE = re.compile(r"\+?\d[\d\s().\-]{8,16}\d")
+
+
+def _extract_phone(text: str) -> str:
+    for m in PHONE_RE.findall(text or ""):
+        digits = re.sub(r"\D", "", m)
+        if 10 <= len(digits) <= 15:
+            return m.strip()
+    return ""
 
 
 def _fetch_json(url: str, timeout: int = 15) -> Optional[Any]:
@@ -164,8 +173,9 @@ def find_remotive_jobs(
             continue
         name = f"{title[:65]} — {company}" if company else title[:85]
         email_found = _extract_email(desc)
+        phone_found = _extract_phone(desc)
         ig_found = _extract_ig(desc)
-        if is_duplicate_fn(name, email_found or None, job_url):
+        if is_duplicate_fn(name, email_found or phone_found or None, job_url):
             continue
         results.append(
             {
@@ -180,7 +190,7 @@ def find_remotive_jobs(
                 "source_url": job_url,
                 "rating": f"{trust_score}/100",
                 "review_count": salary or reason,
-                "phone": "",
+                "phone": phone_found,
                 "email": email_found,
                 "instagram": ig_found,
                 "trust_score": trust_score,
