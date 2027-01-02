@@ -21,6 +21,7 @@ from dotenv import load_dotenv
 
 import ai_writer
 import email_sender
+import job_finder
 import scraper
 import storage
 import supabase_sync
@@ -103,6 +104,8 @@ def run_reply_check(adb_serial: Optional[str]) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Karachi Dual-Mode Lead Gen & Outreach")
     parser.add_argument("--mode", choices=["auto", "cloud", "local"], default="auto", help="Run mode")
+    parser.add_argument("--region", choices=["mixed", "pakistan", "international"], default=os.getenv("TARGET_REGION", "mixed"), help="Target region: mixed (PK+INTL), pakistan, or international")
+    parser.add_argument("--jobs", type=int, default=int(os.getenv("DAILY_WEB_JOBS", "3")), help="Max verified internet website-request posts to include")
     parser.add_argument("--dry-run", action="store_true", help="Do not send real WhatsApp/Emails")
     parser.add_argument("--force", action="store_true", help="Ignore Karachi business hours guard")
     parser.add_argument("--no-delay", action="store_true", help="Skip 2-5 min delay between leads")
@@ -196,7 +199,7 @@ def main() -> int:
             )
         return 0
 
-    categories = scraper.build_daily_targets(limit=max(1, min(args.limit, 15)))
+    categories = scraper.build_daily_targets(limit=max(1, min(args.limit, 15)), region=args.region)
     min_delay = int(os.getenv("MIN_DELAY_SEC", "120"))
     max_delay = int(os.getenv("MAX_DELAY_SEC", "300"))
 
@@ -206,6 +209,7 @@ def main() -> int:
         "found": 0,
         "whatsapp_sent": 0,
         "cloud_queued": 0,
+        "web_jobs": 0,
         "email_sent": 0,
         "fallback_emailed": 0,
         "dry_run": 0,
@@ -214,8 +218,8 @@ def main() -> int:
     }
 
     _notify_both(
-        f"Pakistan Lead Bot Started ({mode.upper()})",
-        f"Finding {len(categories)} businesses across Pakistan without websites ({'DRY RUN' if dry_run else 'LIVE'}).",
+        f"Global Lead Bot Started ({mode.upper()} · {args.region.upper()})",
+        f"Finding {len(categories)} businesses ({args.region}) + up to {args.jobs} verified web job posts ({'DRY RUN' if dry_run else 'LIVE'}).",
         adb_serial if adb_ok else None,
     )
 
@@ -228,10 +232,89 @@ def main() -> int:
         print(f"[Scraper ERROR] Batch scrape failed: {exc}")
         scraped_leads = [None] * len(categories)
 
+    # Also find verified public internet requests from people actively wanting a website
+    if args.jobs > 0:
+        try:
+            web_jobs = job_finder.find_verified_web_jobs(storage.is_duplicate, max_total=args.jobs)
+            for job in web_jobs:
+                j_name = job["name"]
+                j_cat = job["category"]
+                j_email = job.get("email", "")
+                j_ig = job.get("instagram", "")
+                j_url = job.get("source_url", "")
+                j_trust = int(job.get("trust_score", 0) or 0)
+                pkg = ai_writer.generate_lead_package(
+                    business_name=j_name,
+                    category=j_cat,
+                    city=job.get("city", "Remote / International"),
+                    rating=job.get("rating", ""),
+                    review_count=job.get("review_count", ""),
+                    reviews=job.get("reviews", []),
+                    language="english",
+                    is_job=True,
+                )
+                status = "dry_run" if dry_run else "cloud_queued"
+                counts["found"] += 1
+                counts["web_jobs"] += 1
+                storage.log_lead(
+                    name=j_name,
+                    category=j_cat,
+                    channel="web_job",
+                    contact=j_email or j_ig or j_url,
+                    reviews_summary=ai_writer.summarize_reviews(job.get("reviews", [])),
+                    msg_part1=pkg["msg_part1"],
+                    msg_part2=pkg["msg_part2"],
+                    demo_concept=pkg["demo_concept"],
+                    status=status,
+                    place_url=j_url,
+                    city=job.get("city", "Remote / International"),
+                    region="international",
+                    language="english",
+                    address=job.get("address", ""),
+                    opening_hours=job.get("opening_hours", ""),
+                    instagram=j_ig,
+                    source_url=j_url,
+                    trust_score=j_trust,
+                    rating=job.get("rating", ""),
+                    review_count=job.get("review_count", ""),
+                )
+                j_entry = {
+                    "name": j_name,
+                    "category": j_cat,
+                    "city": job.get("city", "Remote / International"),
+                    "region": "international",
+                    "language": "english",
+                    "address": job.get("address", ""),
+                    "opening_hours": job.get("opening_hours", ""),
+                    "instagram": j_ig,
+                    "source_url": j_url,
+                    "place_url": j_url,
+                    "trust_score": j_trust,
+                    "rating": job.get("rating", ""),
+                    "review_count": job.get("review_count", ""),
+                    "channel": "web_job",
+                    "contact": j_email or j_ig or j_url,
+                    "normalized_name": storage.normalize_name(j_name),
+                    "normalized_phone": "",
+                    "normalized_email": storage.normalize_email(j_email),
+                    "status": status,
+                    "msg_part1": pkg["msg_part1"],
+                    "msg_part2": pkg["msg_part2"],
+                    "demo_concept": pkg["demo_concept"],
+                }
+                leads_detail.append(j_entry)
+                if not dry_run and supabase_sync.is_configured():
+                    supabase_sync.upsert_lead(j_entry)
+                print(f"[Verified Web Job] {j_name} (Trust: {j_trust}/100)")
+        except Exception as exc:
+            print(f"[JobFinder ERROR] {exc}")
+
     for idx, (item, lead) in enumerate(zip(categories, scraped_leads), start=1):
         category = item["category"]
         city = item.get("city", "Pakistan")
-        print(f"\n=== [{idx}/{len(categories)}] {category} ({city}) ===")
+        region = item.get("region", "pakistan")
+        language = item.get("language", "hinglish")
+        print(f"\n=== [{idx}/{len(categories)}] {category} ({city} · {region.upper()}) ===")
         try:
             if not lead:
                 counts["skipped"] += 1
@@ -245,8 +328,11 @@ def main() -> int:
             counts["found"] += 1
             bname = lead["name"]
             raw_phone = lead.get("phone", "")
-            wa_phone = normalize_pk_phone(raw_phone)
+            wa_phone = normalize_pk_phone(raw_phone) if region == "pakistan" else None
             b_email = lead.get("email", "")
+            b_ig = lead.get("instagram", "")
+            region = lead.get("region", region)
+            language = lead.get("language", language)
 
             # Strict pre-AI & pre-send anti-duplicate lock (check both phone and email)
             dup_contacts = [c for c in (wa_phone or raw_phone, b_email) if c]
@@ -268,10 +354,71 @@ def main() -> int:
                 rating=lead.get("rating", ""),
                 review_count=lead.get("review_count", ""),
                 reviews=reviews,
+                language=language,
             )
             msg1 = pkg["msg_part1"]
             msg2 = pkg["msg_part2"]
             demo_concept = pkg["demo_concept"]
+
+            # International or Instagram-only leads in Cloud Mode -> queue with English pitch + Email/IG/Maps links
+            if mode == "cloud" and (region == "international" or (not wa_phone and b_ig)):
+                status = "dry_run" if dry_run else "cloud_queued"
+                if dry_run:
+                    counts["dry_run"] += 1
+                else:
+                    counts["cloud_queued"] += 1
+                contact_val = b_email or raw_phone or b_ig
+                ch_val = "email" if (b_email and not raw_phone) else ("instagram" if (b_ig and not b_email and not raw_phone) else "international")
+                storage.log_lead(
+                    name=bname,
+                    category=category,
+                    channel=ch_val,
+                    contact=contact_val,
+                    reviews_summary=reviews_summary,
+                    msg_part1=msg1,
+                    msg_part2=msg2,
+                    demo_concept=demo_concept,
+                    status=status,
+                    place_url=lead.get("place_url", ""),
+                    city=lead.get("city", city),
+                    region=region,
+                    language=language,
+                    address=lead.get("address", ""),
+                    opening_hours=lead.get("opening_hours", ""),
+                    instagram=b_ig,
+                    source_url=lead.get("source_url", lead.get("place_url", "")),
+                    rating=lead.get("rating", ""),
+                    review_count=lead.get("review_count", ""),
+                )
+                intl_entry = {
+                    "name": bname,
+                    "category": category,
+                    "city": lead.get("city", city),
+                    "region": region,
+                    "language": language,
+                    "address": lead.get("address", ""),
+                    "opening_hours": lead.get("opening_hours", ""),
+                    "instagram": b_ig,
+                    "source_url": lead.get("source_url", lead.get("place_url", "")),
+                    "place_url": lead.get("place_url", ""),
+                    "rating": lead.get("rating", ""),
+                    "review_count": lead.get("review_count", ""),
+                    "reviews_summary": reviews_summary,
+                    "channel": ch_val,
+                    "contact": contact_val,
+                    "normalized_name": storage.normalize_name(bname),
+                    "normalized_phone": storage.normalize_phone(raw_phone),
+                    "normalized_email": storage.normalize_email(b_email),
+                    "status": status,
+                    "msg_part1": msg1,
+                    "msg_part2": msg2,
+                    "demo_concept": demo_concept,
+                }
+                leads_detail.append(intl_entry)
+                if not dry_run and supabase_sync.is_configured():
+                    supabase_sync.upsert_lead(intl_entry)
+                print(f"Cloud Mode [{region.upper()}/{language}]: queued {bname} ({contact_val})")
+                continue
 
             # Priority 1: WhatsApp / Pakistani mobile number
             if wa_phone:
