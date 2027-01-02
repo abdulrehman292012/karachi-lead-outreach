@@ -49,8 +49,13 @@ def init_db(db_path: str = DB_PATH) -> None:
                 normalized_name TEXT NOT NULL,
                 category TEXT NOT NULL,
                 city TEXT DEFAULT '',
+                region TEXT DEFAULT 'pakistan',
+                language TEXT DEFAULT 'hinglish',
                 address TEXT DEFAULT '',
                 opening_hours TEXT DEFAULT '',
+                instagram TEXT DEFAULT '',
+                source_url TEXT DEFAULT '',
+                trust_score INTEGER DEFAULT 0,
                 place_url TEXT,
                 channel TEXT,
                 contact TEXT,
@@ -74,8 +79,13 @@ def init_db(db_path: str = DB_PATH) -> None:
         )
         # Safe migrations for existing leads.db created with older schema
         _ensure_column(conn, "leads", "city", "TEXT DEFAULT ''")
+        _ensure_column(conn, "leads", "region", "TEXT DEFAULT 'pakistan'")
+        _ensure_column(conn, "leads", "language", "TEXT DEFAULT 'hinglish'")
         _ensure_column(conn, "leads", "address", "TEXT DEFAULT ''")
         _ensure_column(conn, "leads", "opening_hours", "TEXT DEFAULT ''")
+        _ensure_column(conn, "leads", "instagram", "TEXT DEFAULT ''")
+        _ensure_column(conn, "leads", "source_url", "TEXT DEFAULT ''")
+        _ensure_column(conn, "leads", "trust_score", "INTEGER DEFAULT 0")
         _ensure_column(conn, "leads", "normalized_phone", "TEXT DEFAULT ''")
         _ensure_column(conn, "leads", "normalized_email", "TEXT DEFAULT ''")
         _ensure_column(conn, "leads", "msg_part1", "TEXT DEFAULT ''")
@@ -231,8 +241,13 @@ def log_lead(
     status: str,
     place_url: str = "",
     city: str = "",
+    region: str = "pakistan",
+    language: str = "hinglish",
     address: str = "",
     opening_hours: str = "",
+    instagram: str = "",
+    source_url: str = "",
+    trust_score: int = 0,
     rating: str = "",
     review_count: str = "",
     error: str = "",
@@ -253,21 +268,27 @@ def log_lead(
         cur = conn.execute(
             """
             INSERT OR IGNORE INTO leads (
-                name, normalized_name, category, city, address, opening_hours,
+                name, normalized_name, category, city, region, language,
+                address, opening_hours, instagram, source_url, trust_score,
                 place_url, channel, contact,
                 normalized_phone, normalized_email,
                 rating, review_count, reviews_summary, generated_message,
                 msg_part1, msg_part2, demo_concept, follow_up_date,
                 follow_up_sent, replied, status, error, timestamp
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?)
             """,
             (
                 name.strip(),
                 n_name,
                 category.strip(),
                 (city or "").strip(),
+                (region or "pakistan").strip(),
+                (language or "hinglish").strip(),
                 (address or "").strip(),
                 (opening_hours or "").strip(),
+                (instagram or "").strip(),
+                (source_url or place_url or "").strip(),
+                int(trust_score or 0),
                 place_url.strip(),
                 channel.strip(),
                 (contact or "").strip(),
