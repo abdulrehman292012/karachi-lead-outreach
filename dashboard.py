@@ -378,6 +378,10 @@ async function syncSupabase() {
   toast(out.ok ? `Synced ${out.synced} leads to Supabase!` : (out.error || out.last_error));
 }
 
+function mailtoLink(email, subject, msg) {
+  return `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(msg)}`;
+}
+
 function render() {
   if (!DATA) return;
   const q = document.getElementById('q').value.trim().toLowerCase();
@@ -394,7 +398,11 @@ function render() {
 
   document.getElementById('grid').innerHTML = items.map(l => {
     const fullMsg = [l.msg_part1, l.msg_part2].filter(Boolean).join('\n\n') || l.generated_message || '';
-    const link = l.channel === 'whatsapp' ? waLink(l.contact, fullMsg) : '';
+    const isEmail = l.contact && l.contact.includes('@');
+    const isPhone = l.contact && !isEmail && !l.contact.startsWith('http') && l.contact.replace(/\D/g, '').length >= 10;
+    const link = isPhone ? waLink(l.contact, fullMsg) : '';
+    const mLink = isEmail ? mailtoLink(l.contact, `Quick website idea for ${l.name}`, fullMsg) : '';
+    const igLink = l.instagram || '';
     const mapUrl = l.place_url || '';
     const badgeClass = l.replied ? 'b-replied' : `b-${l.status}`;
     const badgeText = l.replied ? 'replied' : l.status;
@@ -403,11 +411,12 @@ function render() {
         <div class="row">
           <div>
             <div class="name">${esc(l.name)}</div>
-            <div class="sub">${esc(l.category)} ${l.city ? '· ' + esc(l.city) : ''} · ${esc(l.contact)}</div>
+            <div class="sub">${l.region === 'international' ? '🌍 ' : '🇵🇰 '}${esc(l.category)} ${l.city ? '· ' + esc(l.city) : ''} · ${esc(l.contact)}</div>
           </div>
           <span class="badge ${badgeClass}">${esc(badgeText)}</span>
         </div>
         <div class="meta">
+          ${l.trust_score ? `<strong>Trust Score:</strong> ${esc(l.trust_score)}/100<br>` : ''}
           ${l.rating ? `<strong>Rating:</strong> ${esc(l.rating)} (${esc(l.review_count)})<br>` : ''}
           ${l.address ? `<strong>Address:</strong> ${esc(l.address)}<br>` : ''}
           ${l.opening_hours ? `<strong>Hours:</strong> ${esc(l.opening_hours)}<br>` : ''}
@@ -415,8 +424,10 @@ function render() {
         </div>
         ${l.demo_concept ? `<div class="box"><strong>💡 Website Blueprint:</strong>\n${esc(l.demo_concept)}</div>` : ''}
         <div class="card-btns">
+          ${mLink ? `<a class="btn btn-amber" onclick="autoMarkSent(${l.id})" href="${esc(mLink)}">📧 1-Tap Email</a>` : ''}
           ${link ? `<a class="btn btn-green" target="_blank" onclick="autoMarkSent(${l.id})" href="${esc(link)}">💬 1-Tap WhatsApp</a>` : ''}
-          ${mapUrl ? `<a class="btn btn-blue" target="_blank" href="${esc(mapUrl)}">📍 Google Maps</a>` : ''}
+          ${igLink ? `<a class="btn btn-purple" target="_blank" href="${esc(igLink)}">📸 Direct IG</a>` : ''}
+          ${mapUrl ? `<a class="btn btn-blue" target="_blank" href="${esc(mapUrl)}">${l.channel === 'web_job' ? '🔗 Post' : '📍 Maps'}</a>` : ''}
           <button onclick='copyText(${JSON.stringify(fullMsg)}, "Message")'>📋 Copy Msg</button>
           ${l.demo_concept ? `<button onclick='copyText(${JSON.stringify(l.demo_concept)}, "Blueprint")'>🧱 Copy Blueprint</button>` : ''}
           ${l.status !== 'sent' ? `<button class="btn-amber" onclick="updateLead(${l.id},{status:'sent'})">✅ Mark Sent</button>` : ''}
