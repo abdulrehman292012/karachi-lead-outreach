@@ -62,6 +62,9 @@ jobs:
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
           MY_NAME: ${{ secrets.MY_NAME || 'Abdul Rehman' }}
           MY_PORTFOLIO_URL: ${{ secrets.MY_PORTFOLIO_URL || '' }}
+          MY_PORTFOLIO_URLS: ${{ secrets.MY_PORTFOLIO_URLS || '' }}
+          TARGET_REGION: mixed
+          DAILY_WEB_JOBS: '3'
           OUTREACH_MODE: cloud
         run: |
           FLAGS="--mode cloud"
