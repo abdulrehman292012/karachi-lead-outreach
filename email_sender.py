@@ -77,6 +77,14 @@ def _wa_url(phone: str, text: str) -> str:
     return f"https://wa.me/{phone}?text={urllib.parse.quote(text, safe='')}"
 
 
+def _mailto_url(email_addr: str, subject: str, body: str) -> str:
+    return (
+        f"mailto:{urllib.parse.quote(email_addr, safe='@._-')}?"
+        f"subject={urllib.parse.quote(subject, safe='')}&"
+        f"body={urllib.parse.quote(body, safe='')}"
+    )
+
+
 def _resolve_wa_phone(contact: str) -> str:
     """Normalizes a contact string to a digits-only PK WhatsApp number if possible."""
     raw = (contact or "").strip()
@@ -171,24 +179,43 @@ def send_daily_digest_email(
         region_color = "#7c3aed" if region == "international" else "#0f766e"
         buttons_html = ""
         btn_parts = []
-        if channel == "whatsapp" and wa_digits and status in ("cloud_queued", "fallback_emailed", "dry_run"):
-            full_msg = f"{m1}\n\n{m2}".strip() if (m1 and m2) else (m1 or m2)
-            u_full = html.escape(_wa_url(wa_digits, full_msg), quote=True)
+        full_msg = f"{m1}\n\n{m2}".strip() if (m1 and m2) else (m1 or m2)
+        direct_email = contact if ("@" in contact and "." in contact) else ""
+        intl_wa_digits = ""
+        if not wa_digits and contact and "@" not in contact and "http" not in contact.lower():
+            d = "".join(ch for ch in contact if ch.isdigit())
+            if 10 <= len(d) <= 15:
+                intl_wa_digits = d
+        any_wa_digits = wa_digits or intl_wa_digits
+
+        # Priority 1: Direct 1-Tap Email (pre-filled subject + body!)
+        if direct_email:
+            subj_txt = f"Quick website idea for {name}" if language == "english" else f"Website idea — {name}"
+            u_mail = html.escape(_mailto_url(direct_email, subj_txt, full_msg), quote=True)
+            btn_parts.append(
+                f"<a href='{u_mail}' style='display:inline-block;background:#ea4335;color:#fff;padding:10px 14px;"
+                f"border-radius:8px;text-decoration:none;font-weight:bold;margin:0 6px 6px 0;'>📧 1-Tap Send Email</a>"
+            )
+        # Priority 2: Direct 1-Tap WhatsApp (pre-filled message — PK or International!)
+        if any_wa_digits and status in ("cloud_queued", "fallback_emailed", "dry_run"):
+            u_full = html.escape(_wa_url(any_wa_digits, full_msg), quote=True)
             btn_parts.append(
                 f"<a href='{u_full}' style='display:inline-block;background:#25D366;color:#fff;padding:10px 14px;"
                 f"border-radius:8px;text-decoration:none;font-weight:bold;margin:0 6px 6px 0;'>💬 1-Tap WhatsApp</a>"
             )
+        # Priority 3: Direct Instagram profile/DM link
         if instagram:
             safe_ig = html.escape(instagram, quote=True)
             btn_parts.append(
                 f"<a href='{safe_ig}' style='display:inline-block;background:#E1306C;color:#fff;padding:10px 14px;"
-                f"border-radius:8px;text-decoration:none;font-weight:bold;margin:0 6px 6px 0;'>📸 Instagram</a>"
+                f"border-radius:8px;text-decoration:none;font-weight:bold;margin:0 6px 6px 0;'>📸 Direct Instagram</a>"
             )
+        # Fallback / secondary reference link
         if channel == "web_job" and (source_url or place_url):
             safe_post = html.escape(source_url or place_url, quote=True)
             btn_parts.append(
-                f"<a href='{safe_post}' style='display:inline-block;background:#f59e0b;color:#fff;padding:10px 14px;"
-                f"border-radius:8px;text-decoration:none;font-weight:bold;margin:0 6px 6px 0;'>🔗 View Job Post</a>"
+                f"<a href='{safe_post}' style='display:inline-block;background:#64748b;color:#fff;padding:10px 14px;"
+                f"border-radius:8px;text-decoration:none;font-weight:bold;margin:0 6px 6px 0;'>🔗 Source Post</a>"
             )
         elif place_url:
             safe_map = html.escape(place_url, quote=True)
