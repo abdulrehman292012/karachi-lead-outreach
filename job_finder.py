@@ -136,8 +136,28 @@ def find_remotive_jobs(
         location = (job.get("candidate_required_location") or "Worldwide").strip()
         job_url = (job.get("url") or "").strip()
         desc = _strip_html(job.get("description") or "")
+        low_title = title.lower()
         low = f"{title} {desc[:500]}".lower()
-        if not title or not job_url or not any(k in low for k in WEBSITE_KEYWORDS):
+        # Require actual web dev / website design role in the TITLE (skips copywriters, marketers, etc.)
+        title_must_have = (
+            "web",
+            "website",
+            "frontend",
+            "front-end",
+            "full stack",
+            "fullstack",
+            "full-stack",
+            "wordpress",
+            "shopify",
+            "react",
+            "next.js",
+            "html",
+            "ui",
+            "landing page",
+        )
+        if not title or not job_url or not any(k in low_title for k in title_must_have):
+            continue
+        if not any(k in low for k in WEBSITE_KEYWORDS):
             continue
         trust_score, reason = _score_trust(title, desc, company=company, salary=salary, source="Remotive")
         if trust_score < 65:
